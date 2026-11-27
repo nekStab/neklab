@@ -69,7 +69,7 @@ c     ---- what this run uses, in the log
 
       ! ---- snapshot + guessed period
       call load_fld(trim(snapshot))
-      call nek2ext_vec(x0, vx, vy, vz, pr, t)
+      call nek2vec(x0, vx, vy, vz, pr, t)
       x0%T = period
 
       ! ---- nek_ext_dvector

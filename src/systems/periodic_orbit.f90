@@ -88,7 +88,7 @@
                vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
 
       ! Set the initial condition for the nonlinear solver.
-               call ext_vec2nek(vx, vy, vz, pr, t, vec_in)
+               call vec2nek(vx, vy, vz, pr, t, vec_in)
 
       ! Set appropriate tolerances and Nek status.
                call setup_nonlinear_solver(recompute_dt = .true., 
@@ -108,7 +108,7 @@
                end do
 
       ! Copy the final solution to vector.
-               call nek2ext_vec(vec_out, vx, vy, vz, pr, t)
+               call nek2vec(vec_out, vx, vy, vz, pr, t)
 
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
@@ -158,7 +158,7 @@
      &                                  vtol           = vtol)
 
       ! Set the initial condition for the linearized solver.
-               call ext_vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
+               call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
       
       ! Intgrate the coupled equations forward
                time = 0.0_dp
@@ -172,7 +172,7 @@
                end do
 
       ! Copy the final solution to vector.
-               call nek2ext_vec(vec_out, vxp, vyp, vzp, prp, tp)
+               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
 
       ! Compute restart fields.
                call self%compute_rst(vec_out, nrst)
@@ -235,7 +235,7 @@
      &                                  vtol           = vtol)
 
       ! Set the initial condition for the linearized solver.
-               call ext_vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
+               call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
 
       ! Integrate the equations forward in time.
                time = 0.0_dp
@@ -249,7 +249,7 @@
                end do
 
       ! Copy the final solution to vector.
-               call nek2ext_vec(vec_out, vxp, vyp, vzp, prp, tp)
+               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
 
       ! Compute restart fields.
                call self%compute_rst(vec_out, nrst)
@@ -309,7 +309,7 @@
                do istep = nsteps + 1, nsteps + nrst
                   call nek_advance()
                   irst = istep - nsteps
-                  call nek2ext_vec(vec_rst, vxp, vyp, vzp, prp, tp)
+                  call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
                   call vec_out%save_rst(vec_rst, irst)
                end do
                call vec2nek(vx, vy, vz, pr, t, bf)
@@ -333,7 +333,7 @@
             type is (nek_ext_dvector)
                if (vec_in%has_rst_fields()) then
                   call vec_in%get_rst(vec_rst, istep)
-                  call ext_vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+                  call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
                end if
             class default
                call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)

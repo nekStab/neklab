@@ -30,7 +30,7 @@
       ! utilities for regular nek vectors
          public :: nek2vec, vec2nek, abs_vec2nek
       ! utilities for extended nek vectors
-         public :: nek2ext_vec, ext_vec2nek, abs_ext_vec2nek
+         public :: abs_ext_vec2nek
          public :: get_period, get_period_abs
       ! combined utility for outposting nek vectors
          public :: outpost_nek, abs_outpost_nek
@@ -41,11 +41,15 @@
          interface nek2vec
             module procedure nek2vec_std
             module procedure nek2vec_prt
+            module procedure nek2ext_vec_std
+            module procedure nek2ext_vec_prt
          end interface
       
          interface vec2nek
             module procedure vec2nek_std
             module procedure vec2nek_prt
+            module procedure ext_vec2nek_std
+            module procedure ext_vec2nek_prt
          end interface
       
          interface abs_vec2nek
@@ -69,18 +73,9 @@
             module procedure abs_outpost_znek_basis
          end interface
       
-      ! Extended nek vector utilities
-         interface nek2ext_vec
-            module procedure nek2ext_vec_std
-            module procedure nek2ext_vec_prt
-         end interface
-      
-         interface ext_vec2nek
-            module procedure ext_vec2nek_std
-            module procedure ext_vec2nek_prt
-         end interface
-      
+      ! Extended nek vector utilities    
          interface abs_ext_vec2nek
+            ! this one needs to be a separate interface because of the ambiguity with the dnek_vector version
             module procedure abstract_ext_vec2nek_std
             module procedure abstract_ext_vec2nek_prt
          end interface

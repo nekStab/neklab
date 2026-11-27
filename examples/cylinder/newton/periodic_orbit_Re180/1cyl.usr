@@ -1,41 +1,38 @@
 c-----------------------------------------------------------------------
       subroutine userchk
-      use stdlib_logger, only: debug_level, information_level
-      use LightKrylov_Logger
       use neklab
       include "SIZE"
       include "TOTAL"
 
       ! System for which we seek a fixed point
-      type(nek_system_upo), allocatable :: sys
+      type(nek_upo_system), allocatable :: sys
       ! State vectors
       type(nek_ext_dvector) :: bf
       ! Tolerance for the Newton solver
       real(dp) :: tol
       
       if (istep.eq.0) then
-         ! Setup logger
-         call logger_setup(nio=0, log_level=information_level, log_stdout=.false., log_timestamp=.true.)
-
+         
          ! Load initial guess
          call load_fld('BF_1cyl.fld')
-         call nek2ext_vec(bf, vx, vy, vz, pr, t)
+         call nek2vec(bf, vx, vy, vz, pr, t)
          ! Set initial guess for period
-	 bf%T = 5.158_dp
+	      bf%T = 5.158_dp
 
          ! define system
-         sys = nek_system_upo()
-         sys%jacobian = nek_jacobian_upo()
+         sys = nek_upo_system()
+         sys%jacobian = nek_upo_jacobian()
          sys%jacobian%X = bf
+         call sys%init()
 
-	 ! Set Newton tolerance
+	      ! Set Newton tolerance
          tol = 1.0e-6_dp
 
          ! Compute fixed point
          call newton_fixed_point_iteration(sys, bf, tol)
 
          ! Outpost solution
-         call outpost_ext_dnek(bf, "BF_")
+         call outpost_nek(bf, "BF_")
 
          call nek_end()
       end if
@@ -122,32 +119,12 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
+      use LightKrylov_Logger
       include 'SIZE'
       include 'TOTAL'
-      integer iel,ifc
       
-      !this mesh was generatd with genbox
-      !with only BCs for velicity
-      !here we chenge outflow to dirichlet if adjoint
-      !and initilize BCs for scalar field
-
-      if(uparam(1)==3.2)then !if adjoint, change BCs
-      do iel=1,nelt
-      do ifc = 1, 2*ndim
-        if(cbc(ifc,iel,1).eq.'O  ')cbc(ifc,iel,1)='v  '
-      enddo
-      enddo
-      endif
-
-      if(ifheat)then
-      cbc(:,:,2)=cbc(:,:,1)
-      do iel=1,nelt
-       do ifc = 1, 2*ndim
-        if(cbc(ifc,iel,1).eq.'W  ')cbc(ifc,iel,2)='t  '
-        if(cbc(ifc,iel,1).eq.'v  ')cbc(ifc,iel,2)='t  '
-      enddo
-      enddo
-      endif
+      ! Setup logger
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
 
       return
       end
