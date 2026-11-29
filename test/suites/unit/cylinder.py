@@ -45,13 +45,12 @@ class CylinderResolvent(CylinderUnitTest):
 class CylinderPeriodicOrbit(CylinderUnitTest):
    """Extended vector, UPO system and its Jacobian, on the unsteady snapshot.fld.
 
-   The snapshot is not on a periodic orbit, so jac_adjoint_map is only close
-   to the transpose of jac_direct_map; with the short guessed period the
-   adjoint check passes within adj_tol (see the header of the .usr).
+   Linearity only: the adjoint of the period map needs the base flow
+   backwards in time, which the simultaneous integration cannot provide.
    """
    folder = "cylinder_periodic_orbit"
    checks = [
       "nek_ext_dvector.axioms",
       "nek_upo_system.linearization",
-      *linop("nek_upo_system%jacobian.axioms"),
+      *linop("nek_upo_system%jacobian.axioms", adjoint=False),
    ]

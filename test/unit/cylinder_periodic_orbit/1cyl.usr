@@ -4,10 +4,9 @@ c
 c     nek_ext_dvector, nek_upo_system + nek_upo_jacobian, on the unsteady
 c     snapshot.fld with a guessed period.
 c
-c     The state is not on a periodic orbit, so jac_adjoint_map is only
-c     approximately the transpose of jac_direct_map (its bordering terms
-c     use f(X(T)) and f(X(0)) the other way round). With the short period
-c     X(T) ~ X(0) and the adjoint check passes within adj_tol.
+c     No adjoint check: the adjoint of the period map needs the base
+c     flow backwards in time, which the simultaneous integration cannot
+c     provide (it is tested with the Fourier base flow instead).
 c
 c     Settings: the initialised variables at the top of userchk. The test
 c     harness (suites/unit/cylinder.py) edits them in its scratch copy.
@@ -26,7 +25,7 @@ c     ---- Settings -----------------------------------------------------
       character(len=128) :: snapshot = 'snapshot.fld'
       real(dp) :: period           = 0.1_dp     ! guessed period
       logical  :: test_zero_map    = .true.     ! test zero invariant map
-      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
+      logical  :: test_adjoint     = .false.    ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
       real(dp) :: cfl_limit        = 0.4_dp
       real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
