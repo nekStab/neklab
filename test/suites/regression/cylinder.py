@@ -10,22 +10,40 @@ Each Analysis below becomes Cylinder<name>Fast and Cylinder<name>Full.
 from lib.neklabRegression import Analysis, Case, make_tests
 from lib.neklabUnit import merged
 
-# --- Newton for the steady base flow ---------------------------------------------
-NEWTON_REF = "cylinder/newton_fp"
+# --- test cases ---------------------------------------------
+NEWTON_FP_REF  = "cylinder/newton_fp"
+NEWTON_UPO_REF = "cylinder/newton_upo"
 
+CYLINDER_STEADY = Case(
+   folder="regression/cylinder_steady_newton",
+   name="1cyl",
+)
+
+CYLINDER_PERIODIC = Case(
+   folder="regression/cylinder_periodic_orbit_newton",
+   name="1cyl",
+)
+
+CYLINDER_EIGS = Case(
+   folder="regression/cylinder_steady_stability", 
+   name="1cyl"
+)
+
+
+# --- analyses -----------------------------------------------
 NEWTON_FP = Analysis(
-   case=Case(folder="regression/cylinder_steady_newton", name="1cyl"),
+   case=CYLINDER_STEADY,
    name="NewtonFp",
-   reference=NEWTON_REF,
+   reference=NEWTON_FP_REF,
    # the .usr compares the converged base flow with ref_BF.fld when it is there
    # and reports bf_error (not on the first --update-references: no reference yet)
-   reference_fields={"ref_BF.fld": f"{NEWTON_REF}/BF_ref.fld"},
+   reference_fields={"ref_BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    saves_fields={"BF_1cyl0.f00001": "BF_ref.fld"},
    checks=["newton_fp.started_off_fixed_point"],
    compare={"bf_norm": 1e-6},
    field_errors={"bf_error": 1e-6},
    fast=dict(
-      inputs={"BF.fld": f"{NEWTON_REF}/BF_ref.fld"},
+      inputs={"BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    ),
    full=dict(
       settings={"if_load_BF": False, "noise_level": 0.0},     # start from useric
@@ -41,17 +59,14 @@ NMODES = NEV // 2          # complex modes
 MODES = ("dir", "adj")
 PARTS = ("re", "im")
 
-
 def eigenvalues(nev, tol):
    """{result: tol}: Re and Im (signed) of lambda for eigs vectors 1..nev, both sides."""
    return {f"{mode}_lambda_{i}_{part}": tol
            for mode in MODES for i in range(1, nev + 1) for part in PARTS}
 
-
 def amplitude_errors(high):
    """{result: high}: amplitude error of the leading mode against the reference."""
    return {f"{mode}_mode_amp_err": high for mode in MODES}
-
 
 def mode_files(mode, nmodes):
    """{file the run writes: name in references/}: <mode>1cyl0.f00001 = Re(mode 1),
@@ -62,15 +77,14 @@ def mode_files(mode, nmodes):
       files[f"{mode}1cyl0.f{2 * i:05d}"] = f"{mode}{i}_im.fld"
    return files
 
-
 MODE_FILES = merged(mode_files("dir", NMODES), mode_files("adj", NMODES))
 
 EIGS = Analysis(
-   case=Case(folder="regression/cylinder_steady_stability", name="1cyl"),
+   case=CYLINDER_EIGS,
    name="Eigs",
    reference=EIGS_REF,
    needs=(NEWTON_FP,),
-   inputs={"BF.fld": f"{NEWTON_REF}/BF_ref.fld"},
+   inputs={"BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    saves_fields=MODE_FILES,
    # the .usr reports <mode>_mode_amp_err when ref_<mode>1_re/_im.fld exist
    reference_fields={f"ref_{name}": f"{EIGS_REF}/{name}" for name in MODE_FILES.values()},
@@ -88,4 +102,39 @@ EIGS = Analysis(
    ),
 )
 
-globals().update(make_tests(NEWTON_FP, EIGS, module=__name__, prefix="Cylinder"))
+
+NEWTON_UPO = Analysis(
+   case=CYLINDER_PERIODIC,
+   name="NewtonUpo",
+   reference="cylinder/newton_upo",
+   # the period is not in the field file: the .usr writes it to UPO_period.txt
+   saves_fields={
+      "UPO1cyl0.f00001": "UPO_ref.fld",          # outpost_nek(bf, "UPO")
+      "UPO_period.txt":  "UPO_period_ref.txt",
+   },
+   # optional: copied when they exist; the .usr then reports the errors
+   reference_fields={
+      "ref_UPO.fld":        "cylinder/newton_upo/UPO_ref.fld",
+      "ref_UPO_period.txt": "cylinder/newton_upo/UPO_period_ref.txt",
+   },
+   checks=["newton_upo.started_off_periodic_orbit"],
+   compare={"upo_period": 1e-6, "upo_norm": 1e-6},          # fast: x10
+   field_errors={"upo_period_error": 1e-6, "upo_error": 1e-5},
+   fast=dict(
+      # the defaults of the .usr: start from the converged orbit + noise,
+      # period shifted by period_shift
+      inputs={
+         "UPO.fld":        "cylinder/newton_upo/UPO_ref.fld",
+         "UPO_period.txt": "cylinder/newton_upo/UPO_period_ref.txt",
+      },
+      # the converged point may drift along the orbit by O(noise)
+      field_errors={"upo_period_error": 1e-5, "upo_error": 1e-4},
+   ),
+   full=dict(
+      # the example: BF_1cyl.fld + guessed period, no noise
+      settings={"if_load_BF": False, "period_file": "",
+                "noise_level": 0.0, "period_shift": 0.0},
+   ),
+)
+
+globals().update(make_tests(NEWTON_FP, EIGS, NEWTON_UPO, module=__name__, prefix="Cylinder"))

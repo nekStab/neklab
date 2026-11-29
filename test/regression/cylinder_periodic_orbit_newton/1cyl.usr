@@ -1,0 +1,290 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- 2D cylinder, Newton for the periodic flow
+c
+c     full: from useric (if_load_BF = .false., noise_level = 0)
+c     fast: from BF.fld + noise (the defaults below)
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include "SIZE"
+      include "TOTAL"
+
+      ! System for which we seek a fixed point
+      type(nek_upo_system), allocatable :: sys
+      ! State vectors
+      type(nek_ext_dvector), allocatable :: bf, eps
+      ! Tolerance for the Newton solver
+      real(dp) :: tol, upo_norm, refnorm, period_ref
+      logical  :: was_fixed_point, have_ref
+      integer :: i
+      real(dp) :: rnorm
+      character(len=256) :: msg
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: period_file = 'UPO_period.txt' ! full: '' (period_guess)
+      real(dp) :: period_guess = 5.1_dp
+      real(dp) :: newton_tol   = 1.0e-6_dp
+      integer  :: tol_mode     = 2
+      logical  :: if_load_BF   = .true.       ! full: .false.
+      real(dp) :: noise_level  = 5.0e-6_dp    ! full: 0.0_dp
+      real(dp) :: period_shift = 1.0e-3_dp    ! full: 0.0_dp
+c     -------------------------------------------------------------------
+
+      if (istep.eq.0) then
+         call log_section('newton upo test settings')
+         call log_setting('period_file', period_file)
+         call log_setting('period_guess', period_guess)
+         call log_setting('newton_tol', newton_tol)
+         call log_setting('tol_mode', tol_mode)
+         call log_setting('noise_level', noise_level)
+         call log_setting('period_shift', period_shift)
+
+         allocate(bf, eps)
+
+         if (if_load_BF) then
+            ! Load the starting point from file
+            call load_fld('UPO.fld U P T')
+         end if
+
+         ! Set initial guess for the fixed point
+         call nek2vec(bf, vx, vy, vz, pr, t)
+
+         ! period
+         if (len_trim(period_file) > 0) then
+            call upo_read_period(period_file, bf%T)
+         else
+            bf%T = period_guess
+         end if
+         bf%T = period_guess + period_shift
+
+         ! Add small noise to the initial guess
+         if (noise_level > 0.0_dp) then
+            call eps%rand(ifnorm=.true.)
+            eps%T = 0.0_dp
+            call bf%axpby(noise_level, eps, 1.0_dp)
+         end if
+
+         ! Define system
+         sys = nek_upo_system()
+         sys%jacobian = nek_upo_jacobian()
+         sys%jacobian%X = bf
+         call sys%init(    cfl_limit         = 0.5_dp, 
+     &                     newton_tol_factor = 0.01_dp)
+
+         if (.not. if_load_BF) then
+            ! warm start
+            do i = 1, 40
+               call sys%response(bf, eps, 1e-8_dp)
+               eps%T = 0.0_dp
+               rnorm = eps%norm()
+               write(msg,'(A,I0,A,E16.7)') 'Response ',i,': rnorm =', rnorm
+               call nek_log_message(msg, 'main')
+               call bf%add(eps)
+            end do
+         end if
+
+         sys%jacobian%X = bf
+         call sys%init(cfl_limit = 0.5_dp)
+
+         ! Set Newton tolerance
+         tol = newton_tol
+
+         ! Compute fixed point
+         call newton_fixed_point_iteration(sys, bf, tol,
+     &                     tol_mode             = tol_mode,
+     &                     input_is_fixed_point = was_fixed_point)
+
+         ! checks
+         call check('newton_upo.started_off_periodic_orbit', .not. was_fixed_point)
+         upo_norm = bf%norm()
+         call report('upo_norm', upo_norm)
+         call report('upo_period', bf%T)
+
+         ! Outpost the converged orbit initial condition
+         call outpost_nek(bf, "UPO")
+         call upo_write_period('UPO_period.txt', bf%T)
+
+         ! Error against the reference orbit
+         inquire(file='ref_UPO.fld', exist=have_ref)
+         if (have_ref) then
+            call load_fld('ref_UPO.fld U P T')
+            call nek2vec(eps, vx, vy, vz, pr, t)
+            call upo_read_period('ref_UPO_period.txt', period_ref)
+            eps%T = period_ref
+            call report('upo_period_error',
+     &                  abs(bf%T - period_ref)/period_ref)
+            refnorm = eps%norm()
+            call bf%sub(eps)
+            call report('upo_error', bf%norm()/refnorm)
+         end if
+
+         call tests_completed()
+      end if
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine upo_write_period(fname, period)
+c     the period in a one-line text file (rank 0 writes)
+      use LightKrylov, only: dp
+      include 'SIZE'
+      include 'TOTAL'
+      character(len=*), intent(in) :: fname
+      real(dp), intent(in) :: period
+      integer :: iu
+      if (nid.eq.0) then
+         open(newunit=iu, file=trim(fname), status='replace',
+     &        action='write')
+         write(iu, '(ES24.16)') period
+         close(iu)
+      end if
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine upo_read_period(fname, period)
+c     read the period written by upo_write_period (every rank reads);
+c     a missing or unreadable file fails a check and stops the run
+      use LightKrylov, only: dp
+      use neklab
+      use neklab_test_helpers
+      character(len=*), intent(in) :: fname
+      real(dp), intent(out) :: period
+      integer :: iunit, ios
+      logical :: found
+      period = 0.0_dp
+      inquire(file=trim(fname), exist=found)
+      ios = 1
+      if (found) then
+         open(newunit=iunit, file=trim(fname), status='old',
+     &        action='read')
+         read(iunit, *, iostat=ios) period
+         close(iunit)
+      end if
+      if (ios /= 0) then
+         call check('newton_upo.read_period', .false.,
+     &              info='cannot read '//trim(fname))
+         call nek_end()
+      end if
+      return
+      end
+c----------------------------------------------------------------------
+      subroutine userf (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+
+      ffx = 0.0d0
+      ffy = 0.0d0
+      ffz = 0.0d0
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine useric (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux=1.0d0
+         uy=0.0d0
+         uz=0.0d0
+         temp=0.0d0
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc (ix,iy,iz,iside,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux = 1.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff = 0.0d0
+      utrans = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userq (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      qvol = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use LightKrylov_Logger
+      include 'SIZE'
+      include 'TOTAL'
+      integer iel,ifc
+
+      !this mesh was generatd with genbox
+      !with only BCs for velicity
+      !here we chenge outflow to dirichlet if adjoint
+      !and initilize BCs for scalar field
+
+      if(uparam(1)==3.2)then !if adjoint, change BCs
+      do iel=1,nelt
+      do ifc = 1, 2*ndim
+        if(cbc(ifc,iel,1).eq.'O  ')cbc(ifc,iel,1)='v  '
+      enddo
+      enddo
+      endif
+
+      if(ifheat)then
+      cbc(:,:,2)=cbc(:,:,1)
+      do iel=1,nelt
+       do ifc = 1, 2*ndim
+        if(cbc(ifc,iel,1).eq.'W  ')cbc(ifc,iel,2)='t  '
+        if(cbc(ifc,iel,1).eq.'v  ')cbc(ifc,iel,2)='t  '
+      enddo
+      enddo
+      endif
+
+      ! Setup logger
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      return
+      end

@@ -50,10 +50,10 @@
             
             if (present(newton_tol_factor)) then
                opts%newton_tol_factor = newton_tol_factor
-               write(msg,'(A,ES15.8,A)') "newton_tol_factor: ", opts%newton_tol_factor, from_usr
+               write(msg,'(A,ES15.8,A)') padl("newton_tol_factor: ",pad), opts%newton_tol_factor, from_usr
             else if (opts%newton_tol_factor == 0.0_dp) then
                opts%newton_tol_factor = 0.1_dp
-               write(msg,'(A,ES15.8,A)') "newton_tol_factor: ", opts%newton_tol_factor, default
+               write(msg,'(A,ES15.8,A)') padl("newton_tol_factor: ",pad), opts%newton_tol_factor, default
             end if
             call nek_log_message(msg, this_module, this_procedure)
 
