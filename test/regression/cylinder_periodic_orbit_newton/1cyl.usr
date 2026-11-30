@@ -31,7 +31,7 @@ c     ---- Settings -----------------------------------------------------
       integer  :: tol_mode     = 2
       logical  :: if_load_BF   = .true.       ! full: .false.
       real(dp) :: noise_level  = 5.0e-6_dp    ! full: 0.0_dp
-      real(dp) :: period_shift = 1.0e-3_dp    ! full: 0.0_dp
+      real(dp) :: period_shift = 1.0e-4_dp    ! full: 0.0_dp
 c     -------------------------------------------------------------------
 
       if (istep.eq.0) then
@@ -55,9 +55,7 @@ c     -------------------------------------------------------------------
 
          ! period
          if (len_trim(period_file) > 0) then
-            call upo_read_period(period_file, bf%T)
-         else
-            bf%T = period_guess
+            call upo_read_period(period_file, period_guess)
          end if
          bf%T = period_guess + period_shift
 
