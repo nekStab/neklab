@@ -24,7 +24,7 @@
             call set_option('baseflow mode', opts%baseflow_mode, BF_COSOLVE, SRC_DEFAULT, m, p,
      &                      baseflow_mode, keep=.false.)
             call set_option('fourier_kmax', opts%fourier_kmax, 32, SRC_DEFAULT, m, p, fourier_kmax)
-            call set_option('fourier_tol', opts%fourier_tol, 1.0e-6_dp, SRC_DEFAULT, m, p, fourier_tol)
+            call set_option('fourier_tol', opts%fourier_tol, 1.0e-8_dp, SRC_DEFAULT, m, p, fourier_tol)
             call set_option('fourier_stride', opts%fourier_stride, 1, SRC_DEFAULT, m, p, fourier_stride)
 
             if (opts%baseflow_mode /= BF_COSOLVE .and. opts%baseflow_mode /= BF_FOURIER) then
@@ -33,6 +33,9 @@
             end if
             if (opts%baseflow_mode == BF_FOURIER .and. ifheat) call nek_stop_error(
      &         'baseflow_mode = BF_FOURIER does not support temperature yet.', m, p)
+
+            call set_option('outpost_BF', opts%outpost_BF, .false., SRC_DEFAULT, m, p, outpost_BF)
+            call set_option('verbose', opts%verbose, .false., SRC_DEFAULT, m, p, verbose)
 
             opts%is_set = .true.
          end associate
@@ -122,7 +125,8 @@
 
       ! Finalise the Fourier modes; f(X(T)) for the Jacobian.
                if (store_bf) then
-                  call jac%bf%finalize(vec_in, vec_out)
+                  call jac%bf%finalize(vec_in, vec_out, self%opts%verbose)
+                  if (self%opts%outpost_BF) call jac%bf%outpost('fbf')
                   call compute_fdot(jac%bf%fdot_end)
                end if
 

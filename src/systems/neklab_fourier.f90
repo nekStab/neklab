@@ -18,7 +18,7 @@
       !!   and last two steps: their leading errors (-dt^2/3 u''') are the same
       !!   at both ends, so a periodic u gives d = O(dt^3), not a spurious kink.
       !! * The series is truncated at the smallest nk whose relative error on
-      !!   the fluctuating part, sqrt(sum_{k>nk} E_k / sum_{k>0} E_k), is
+      !!   the fluctuating part, sum_{k>nk} E_k / sum_{k>0} E_k, is
       !!   below tol (E_k: kinetic energy of harmonic k, mass-matrix weighted).
       !!
       !! Only the velocity is stored: the linearised operator does not need
@@ -175,19 +175,21 @@
          end subroutine fbf_accumulate
 
       !---------------------------------------------------------------------
-         subroutine fbf_finalize(self, x0, xT)
+         subroutine fbf_finalize(self, x0, xT, verbose)
       !! Normalise the DFT, remove the drift r = u(T) - u(0), compute the
       !! energy of each harmonic and truncate the series.
       !!    x0  state at t = 0 (the Newton iterate; kept as the tag)
       !!    xT  state at t = T (end of the nonlinear run)
             class(nek_fourier_baseflow), intent(inout) :: self
             type(nek_ext_dvector), intent(in) :: x0, xT
+            logical, intent(in) :: verbose
+            ! internal
             character(len=*), parameter :: this_procedure = 'fbf_finalize'
             character(len=256) :: msg
             real(dp), external :: glsc3
             real(dp), allocatable :: tmp(:,:,:)
-            real(dp) :: efluc, tail, fac
-            integer  :: k, i, n, nexp
+            real(dp) :: efluc, tail, fac, e0
+            integer  :: i, j, k, n, nexp
 
             n = nx1*ny1*nz1*nelv
             nexp = self%nsteps/self%stride
@@ -251,34 +253,47 @@
                self%nk = self%kmax
                do k = 0, self%kmax
                   tail = sum(self%energy(k+1:self%kmax))
-                  if (sqrt(tail/efluc) <= self%tol) then
+                  if (tail/efluc <= self%tol) then
                      self%nk = k
                      exit
                   end if
                end do
-               self%err_est = sqrt(sum(self%energy(self%nk+1:self%kmax))/efluc)
+               self%err_est = sum(self%energy(self%nk+1:self%kmax))/efluc
       ! The tail beyond kmax is unknown: the last harmonic must be small.
       ! If all harmonics are kept, use it as the (optimistic) error estimate.
                if (self%nk == self%kmax .and. self%kmax > 0)
-     &            self%err_est = sqrt(self%energy(self%kmax)/efluc)
+     &            self%err_est = self%energy(self%kmax)/efluc
                if (self%kmax > 0) then
-                  if (sqrt(self%energy(self%kmax)/efluc) > self%tol) then
+                  if (self%energy(self%kmax)/efluc > self%tol) then
                      write(msg,'(A,I0,A,ES10.3,A)') 'Harmonic kmax = ', self%kmax,
-     &                  ' still carries ', sqrt(self%energy(self%kmax)/efluc),
+     &                  ' still carries ', self%energy(self%kmax)/efluc,
      &                  ' of the fluctuation (> tol): increase fourier_kmax.'
                      call nek_log_warning(msg, this_module, this_procedure)
                   end if
                end if
             end if
 
-            do k = 1, self%kmax
-               write(msg,'(A,I3,A,ES12.5)') '   k = ', k, '   E_k/E_fluc = ',
-     &            self%energy(k)/max(efluc, tiny(1.0_dp))
-               call nek_log_debug(msg, this_module, this_procedure)
-            end do
-            write(msg,'(A,I0,A,I0,A,ES10.3,A,ES10.3)') 'Kept nk = ', self%nk,
-     &         ' of ', self%kmax, ' harmonics, rel. error ', self%err_est,
-     &         ', |r|/|a_0| = ', sqrt(drift_energy(self)/max(self%energy(0), tiny(1.0_dp)))
+            if (verbose) then
+               do k = 1, self%kmax
+                  e0 = max(efluc, tiny(1.0_dp))
+                  write(msg,'(A,I3,A,ES12.5)') '   k = ', k, '   E_k/E_fluc = ', self%energy(k)/e0
+                  if (k <= self%nk) then
+                     call nek_log_information(msg, this_module, this_procedure)
+                  else
+                     call nek_log_debug(msg, this_module, this_procedure)
+                  end if
+               end do
+            else
+               e0 = max(efluc, tiny(1.0_dp))
+               write(msg,'(A,5(1X,ES12.5))') 'E_k/E_fluc: ', ( self%energy(j)/e0, j = 1, 5)
+               call nek_log_information(msg, this_module, this_procedure)
+            end if
+            write(msg,'(A,2(I0,A))') 'Kept nk = ', self%nk, ' of ', self%kmax, ' harmonics'
+            call nek_log_message(msg, this_module, this_procedure)
+            write(msg,'(A,ES10.3)') 'Truncated energy = ', self%err_est
+            call nek_log_message(msg, this_module, this_procedure)
+            e0 = max(self%energy(0), tiny(1.0_dp))
+            write(msg,'(A,ES10.3)') '      Jump error = ', drift_energy(self)/e0
             call nek_log_message(msg, this_module, this_procedure)
 
       ! Free the harmonics that are not kept
@@ -358,24 +373,34 @@
       !! and a header <prefix>_fourier.txt (period, nk, energies).
             class(nek_fourier_baseflow), intent(in) :: self
             character(len=3), intent(in) :: prefix
+            ! internal
+            character(len=*), parameter :: this_procedure = 'fbf_outpost'
+            character(len=3) :: pfc, pfs, pfd, pfl
+            character(len=128) :: msg
             real(dp), allocatable :: wx(:), wy(:), wz(:), wp(:), wt(:)
             integer :: k, iu
 
             if (.not. self%is_ready) then
                call nek_log_warning('No Fourier base flow to outpost.',
-     &            this_module, 'fbf_outpost')
+     &            this_module, this_procedure)
                return
             end if
+            pfc = prefix(:2)//'c'; call set_fldindex(pfc, 1, delete_old=.true.)
+            pfs = prefix(:2)//'s'; call set_fldindex(pfs, 1, delete_old=.true.)
+            pfd = prefix(:2)//'d'; call set_fldindex(pfd, 1, delete_old=.true.)
+            pfl = prefix(:2)//'l'; call set_fldindex(pfl, 1, delete_old=.true.)
+
             allocate(wx(lv), wy(lv), wz(lv), wp(lp), wt(lt*ldimt))
             wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
 
-            call put(self%a(:,:,0))
+            call nek_log_messag('Outposting Fourier base flow fields.', this_module, this_procedure)
+            call put(self%a(:,:,0), pfc)
             do k = 1, self%nk
-               call put(self%a(:,:,k))
-               call put(self%b(:,:,k))
+               call put(self%a(:,:,k), pfc)
+               call put(self%b(:,:,k), pfs)
             end do
-            call put(self%drift)
-            call put(self%slope)
+            call put(self%drift, pfd)
+            call put(self%slope, pfl)
 
             if (nid == 0) then
                open(newunit=iu, file=prefix//'_fourier.txt', status='replace',
@@ -393,12 +418,13 @@
                close(iu)
             end if
          contains
-            subroutine put(f)
+            subroutine put(f, pfx)
                real(dp), intent(in) :: f(:,:)
+               character(len=*), intent(in) :: pfx
                wx = f(:,1)
                wy = f(:,2)
                if (self%ncomp == 3) wz = f(:,3)
-               call outpost(wx, wy, wz, wp, wt, prefix)
+               call outpost(wx, wy, wz, wp, wt, pfx)
             end subroutine put
          end subroutine fbf_outpost
 

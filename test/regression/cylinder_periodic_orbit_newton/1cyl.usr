@@ -43,8 +43,8 @@ c     ---- Settings -----------------------------------------------------
       real(dp) :: noise_level  = 5.0e-6_dp    ! full: 0.0_dp
       real(dp) :: period_shift = 1.0e-4_dp    ! full: 0.0_dp
       integer  :: bf_mode      = 0            ! 0: simultaneous, 1: Fourier
-      integer  :: fourier_kmax = 64
-      real(dp) :: fourier_tol  = 1.0e-6_dp
+      integer  :: fourier_kmax = 32
+      real(dp) :: fourier_tol  = 1.0e-10_dp    ! at most fourier_tol energy is lost
 c     -------------------------------------------------------------------
 
       if (istep.eq.0) then
@@ -85,14 +85,19 @@ c     -------------------------------------------------------------------
          ! Define system
          sys = nek_upo_system()
          sys%jacobian = nek_upo_jacobian()
-         sys%jacobian%X = bf
-         call sys%init(    cfl_limit         = 0.5_dp, 
+
+         if (.not. if_load_BF) then
+            sys%jacobian%X = bf
+            call sys%init( cfl_limit         = 0.5_dp, 
      &                     newton_tol_factor = 0.01_dp,
      &                     baseflow_mode     = bf_mode,
      &                     fourier_kmax      = fourier_kmax,
-     &                     fourier_tol       = fourier_tol)
+     &                     fourier_tol       = fourier_tol,
+     &                     outpost_BF        = .false.,
+     &                     verbose           = .false.)
 
-         if (.not. if_load_BF) then
+         
+         
             ! warm start
             do i = 1, 40
                call sys%response(bf, eps, 1e-8_dp)
@@ -106,9 +111,12 @@ c     -------------------------------------------------------------------
 
          sys%jacobian%X = bf
          call sys%init(    cfl_limit         = 0.5_dp,
+     &                     newton_tol_factor = 0.01_dp,
      &                     baseflow_mode     = bf_mode,
      &                     fourier_kmax      = fourier_kmax,
-     &                     fourier_tol       = fourier_tol)
+     &                     fourier_tol       = fourier_tol,
+     &                     outpost_BF        = .true.,
+     &                     verbose           = .true.)
 
          ! Set Newton tolerance
          tol = newton_tol

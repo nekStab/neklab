@@ -56,6 +56,8 @@
             integer       :: fourier_kmax      = 0          ! harmonics accumulated
             integer       :: fourier_stride    = 0          ! sample every n-th step
             real(kind=dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
+            logical       :: outpost_BF        = .false.    ! output the baseflow to a file
+            logical       :: verbose           = .false.    ! print information about the Fourier baseflow construction
          end type nek_system_settings
       
       !--------------------------------------------------
@@ -229,7 +231,8 @@
       ! --> Type-bound procedures for nek_upo_system & nek_upo_jacobian
          interface
             module subroutine init_nek_upo_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt,
-     &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride)
+     &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride,
+     &                                            outpost_BF, verbose)
                class(nek_upo_system), intent(inout) :: self
                real(kind=dp), optional, intent(in) :: cfl_limit
                real(kind=dp), optional, intent(in) :: p2v_factor
@@ -243,6 +246,10 @@
                !! relative error of the truncated series (fluctuating part) [1e-6]
                integer, optional, intent(in) :: fourier_stride
                !! sample the nonlinear run every fourier_stride steps [1]
+               logical, optional, intent(in) :: outpost_BF
+               !! output the baseflow to a file
+               logical, optional, intent(in) :: verbose
+               !! print information about the Fourier baseflow construction
             end subroutine
 
             module subroutine sync_nek_upo_jacobian(self)
