@@ -383,17 +383,41 @@
             end if
          end subroutine nek_status
  
-         subroutine set_fldindex(file_prefix, fldindex) !file numbering suffix counter
-            character(len=3) :: file_prefix
-            integer :: fldindex
+         subroutine set_fldindex(file_prefix, fldindex, delete_old) !file numbering suffix counter
+            character(len=3), intent(in) :: file_prefix
+            integer, intent(in) :: fldindex
+            logical, optional, intent(in) :: delete_old
             ! internal
+            character(len=128) :: msg
             integer :: iprefix
             integer :: nopen(99,2)
             common /RES_WANT/ nopen
+            character(len=128) :: fname
+            integer :: i, iu, ios
+            logical :: exists
             ! function
             integer :: i_find_prefix
       !     change prepost.f line 1094 from "save nopen" to "common /RES_WANT/ nopen"
             iprefix          = i_find_prefix(file_prefix,99)
             nopen(iprefix,1) = fldindex - 1
+            if (optval(delete_old, .false.)) then
+            ! All files written in this run (up to the counter), then any left over
+            ! from earlier runs, up to the first missing number.
+               msg = 'Deleting old field files with prefix '//trim(file_prefix)
+               call nek_log_warning(msg, this_module, 'set_fldindex')
+               if (nid == 0) then
+                  do i = 1, 99999
+                     write(fname, '(A,A,A,I5.5)') file_prefix, trim(session), '0.f', i
+                     inquire(file=trim(fname), exist=exists)
+                     if (.not. exists) then
+                        if (i > nopen(iprefix,1)) exit
+                        cycle
+                     end if
+                     open(newunit=iu, file=trim(fname), status='old', iostat=ios)
+                     if (ios == 0) close(iu, status='delete')
+                  end do
+               end if
+               call nekgsync()
+            end if
          end subroutine set_fldindex
       end module neklab_nek_setup
