@@ -64,6 +64,7 @@
          public :: nek_system, nek_jacobian
          public :: nek_temp_system, nek_temp_jacobian
          public :: nek_upo_system, nek_upo_jacobian
+         public :: BF_COSOLVE, BF_FOURIER
       
       ! Data for nek5000 user-defined forcing function
          public :: get_neklab_forcing, set_neklab_forcing, neklab_forcing

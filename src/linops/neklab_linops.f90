@@ -7,6 +7,7 @@
          use LightKrylov, only: cg, cg_dp_opts, cg_dp_metadata
          use LightKrylov_Logger
          use neklab_vectors
+         use neklab_logging
          use neklab_utils, only: nek2vec, vec2nek
          use neklab_nek_setup, only: setup_nonlinear_solver, setup_linear_solver, nek_status
          use neklab_nek_setup, only: nek_log_debug, nek_log_message, nek_log_information, nek_stop_error

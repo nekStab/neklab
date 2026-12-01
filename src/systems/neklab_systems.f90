@@ -16,11 +16,13 @@
          use LightKrylov, only: abstract_system_rdp, abstract_jacobian_linop_rdp
          use LightKrylov_Logger
          use LightKrylov_utils, only: assert_shape
+         use neklab_logging
       ! Extensions of the abstract vector types to nek data format.
          use neklab_vectors
          use neklab_linops
          use neklab_utils
          use neklab_nek_setup
+         use neklab_fourier
          implicit none
          include "SIZE"
          include "TOTAL"
@@ -34,6 +36,12 @@
          public :: compute_fdot
          public :: nek_constant_tol
          public :: nek_dynamic_tol
+         public :: nek_fourier_baseflow
+
+      ! Base flow of the linearised runs of nek_upo_jacobian
+         integer, parameter, public :: BF_COSOLVE = 0   ! integrate it with the perturbation
+         integer, parameter, public :: BF_FOURIER = 1   ! reconstruct it from the Fourier modes
+                                                        ! sampled during the residual evaluation
 
          type, public :: nek_system_settings
             real(kind=dp) :: cfl_limit         = 0.0_dp
@@ -43,6 +51,13 @@
             real(kind=dp) :: vtol_min_par      = 0.0_dp
             logical       :: recompute_dt      = .true.
             logical       :: is_set            = .false.
+      ! periodic orbits only
+            integer       :: baseflow_mode     = BF_COSOLVE
+            integer       :: fourier_kmax      = 0          ! harmonics accumulated
+            integer       :: fourier_stride    = 0          ! sample every n-th step
+            real(kind=dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
+            logical       :: outpost_BF        = .false.    ! output the baseflow to a file
+            logical       :: verbose           = .false.    ! print information about the Fourier baseflow construction
          end type nek_system_settings
       
       !--------------------------------------------------
@@ -198,10 +213,13 @@
             procedure, pass(self), public :: init => init_nek_upo_system
             procedure, pass(self), public :: response => nonlinear_map_upo
             procedure, pass(self), public :: sync_jacobian => sync_nek_upo_jacobian
+            procedure, pass(self), public :: outpost_fourier => outpost_fourier_upo
          end type nek_upo_system
-      
+
          type, extends(abstract_jacobian_linop_rdp), public :: nek_upo_jacobian
             type(nek_system_settings), private :: opts
+            type(nek_fourier_baseflow) :: bf
+            !! Fourier modes of the trajectory of the last residual evaluation (BF_FOURIER)
          contains
             private
             procedure, pass(self), public :: matvec => jac_direct_map
@@ -212,17 +230,36 @@
       
       ! --> Type-bound procedures for nek_upo_system & nek_upo_jacobian
          interface
-            module subroutine init_nek_upo_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
+            module subroutine init_nek_upo_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt,
+     &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride,
+     &                                            outpost_BF, verbose)
                class(nek_upo_system), intent(inout) :: self
                real(kind=dp), optional, intent(in) :: cfl_limit
                real(kind=dp), optional, intent(in) :: p2v_factor
                real(kind=dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
+               integer, optional, intent(in) :: baseflow_mode
+               !! BF_COSOLVE (default) or BF_FOURIER
+               integer, optional, intent(in) :: fourier_kmax
+               !! harmonics accumulated during the nonlinear run [32]
+               real(kind=dp), optional, intent(in) :: fourier_tol
+               !! relative error of the truncated series (fluctuating part) [1e-6]
+               integer, optional, intent(in) :: fourier_stride
+               !! sample the nonlinear run every fourier_stride steps [1]
+               logical, optional, intent(in) :: outpost_BF
+               !! output the baseflow to a file
+               logical, optional, intent(in) :: verbose
+               !! print information about the Fourier baseflow construction
             end subroutine
 
             module subroutine sync_nek_upo_jacobian(self)
                class(nek_upo_system), intent(inout) :: self
             end subroutine sync_nek_upo_jacobian
+
+            module subroutine outpost_fourier_upo(self, prefix)
+               class(nek_upo_system), intent(inout) :: self
+               character(len=3), intent(in) :: prefix
+            end subroutine outpost_fourier_upo
 
             module subroutine nonlinear_map_upo(self, vec_in, vec_out, atol)
                class(nek_upo_system), intent(inout) :: self

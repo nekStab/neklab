@@ -1,5 +1,4 @@
       module neklab_nek_setup
-         use stdlib_strings, only: padl
          use stdlib_optval, only: optval
          use stdlib_logger, only: debug_level, warning_level, information_level
       !---------------------------------------
@@ -12,6 +11,7 @@
          use LightKrylov, only: abstract_vector_rdp
       ! Neklab vectors
          use neklab_vectors
+         use neklab_logging
  
          implicit none
          include "SIZE"
@@ -59,30 +59,35 @@
             logical, optional, intent(in) :: silent
             logical :: silent_
       ! internal
-            character(len=*), parameter :: nekfmt = '(5X,A)'
+            character(len=*), parameter :: this_procedure = 'setup_nek'
             real(dp) :: dt_old
-            integer :: idt, n
+            integer :: idt, n, src
+            integer :: imode
+            logical :: changed
+            character(len=20) :: dt_text
             integer, parameter :: max_idt = 200
             character(len=128) :: msg
             logical :: full_summary
             logical :: iffxdt
             common /FIXDT/ iffxdt
-            integer, parameter :: pad = 30
             logical :: if_vel_zero, if_t_zero, if_vel_tiny, if_t_tiny
             real(dp), parameter :: tiny_tol = 1e-6_dp 
             real, external :: glamax
+            integer, parameter :: nstate = 7
+            real(dp), save :: last_state(nstate, 3) = -huge(1.0_dp)
+            real(dp) :: state(nstate)
  
       ! Only print summary if we switch from linear to nonlinear solvers or vice versa
             full_summary = .false.
  
-            transpose_ = optval(transpose, .false.)
+            transpose_         = optval(transpose,         .false.)
             solve_baseflow_    = optval(solve_baseflow,    .false.)
             solve_temperature_ = optval(solve_temperature, .false.)
-            endtime_ = optval(endtime, param(10))
-            ptol_ = optval(ptol, param(21))
-            vtol_ = optval(vtol, param(22))
-            cfl_limit_ = optval(cfl_limit, param(26))
-            silent_ = optval(silent, .false.)
+            endtime_    = optval(endtime,    param(10))
+            ptol_       = optval(ptol,       param(21))
+            vtol_       = optval(vtol,       param(22))
+            cfl_limit_  = optval(cfl_limit,  param(26))
+            silent_     = optval(silent,     .false.)
  
             n = lx1*ly1*lz1*nelv
             if_vel_zero = (glamax(vx, n) == 0.0_dp  .and. glamax(vy, n) == 0.0_dp)
@@ -95,71 +100,54 @@
             end if
             if (if_vel_zero) then
                recompute_dt_ = .false.
-               write(msg, '(A,ES8.1,A,F8.6,A)') 'Velocities are zero. dt =', dt, ' (.par)'
+               write(msg, '(A,ES8.1,A)') 'Velocities are zero. dt =', dt, ' (.par)'
                if (ifaxis .and. if_t_zero) then
-                  call nek_log_warning(msg, this_module, 'setup_nek')
+                  call nek_log_warning(msg, this_module, this_procedure)
                else
-                  call nek_log_debug(msg, this_module, 'setup_nek')
+                  call nek_log_debug(msg, this_module, this_procedure)
                end if
             elseif (if_vel_tiny) then
                recompute_dt_  = .false.
                write(msg, '(A,ES8.1,A,F8.6,A)') 'Velocity amplitudes are tiny (max < ', tiny_tol, '). dt =', dt, ' (.par)'
                if (ifaxis .and. if_t_tiny) then
-                  call nek_log_warning(msg, this_module, 'setup_nek')
+                  call nek_log_warning(msg, this_module, this_procedure)
                else
-                  call nek_log_debug(msg, this_module, 'setup_nek')
+                  call nek_log_debug(msg, this_module, this_procedure)
                end if
             else
                recompute_dt_ = optval(recompute_dt, .false.)
             end if
             if (.not. recompute_dt_ .and. dt <= 0.0_dp) then
-               write(msg, '(A,ES8.1,A,F8.6,A)') 'dt =', dt, ' (.par) and recompute_dt =', recompute_dt_, '.'
-               call nek_stop_error(msg, this_module, 'setup_nek')
+               write(msg, '(A,ES8.1,A,L1,A)') 'dt =', dt, ' (.par) and recompute_dt =', recompute_dt_, '.'
+               call nek_stop_error(msg, this_module, this_procedure)
             end if
  
             variable_dt_ = optval(variable_dt, .false.)
  
             call nekgsync()
- 
-            if (nid == 0 .and. .not. silent_) then
-               print *, ''
-               print '("neklab ",A)', '################## SETUP NEK ###################'
-               print *, ''
-            end if
       
       ! general settings
             lastep = 0;
             if (LNS) then
                if (.not. ifpert) full_summary = .true.
                ifpert = .true.; call bcast(ifpert, lsize)
-               if (transpose_) then
-                  ifadj = .true.; call bcast(ifadj, lsize)
-               else
-                  ifadj = .false.; call bcast(ifadj, lsize)
-               end if
-               if (solve_baseflow_) then
-                  ifbase = .true.; call bcast(ifbase, lsize)
-               else
-                  ifbase = .false.; call bcast(ifbase, lsize)
-               end if
+               ifadj  = transpose_;      call bcast(ifadj,  lsize)
+               ifbase = solve_baseflow_; call bcast(ifbase, lsize)
       ! Force single perturbation mode.
                npert = param(31)
-               if (param(31) == 1) then
-                  write (msg, '(A,I0,A,I0)') "Neklab single perturbation mode. lpert = ", lpert, ", npert = ", npert
-               else
-                  write (msg, '(A,I0,A,I0)') "Neklab multi-perturbation mode. lpert =", lpert, ", npert =", npert
-               end if
-               call nek_log_debug(msg, this_module, 'setup_nek')
+               write (msg, '(A,I0,A,I0)') 'Neklab '//trim(merge('single', 'multi ', param(31) == 1))//
+     &            ' perturbation mode. lpert = ', lpert, ', npert = ', npert
+               call nek_log_debug(msg, this_module, this_procedure)
                if (lpert /= npert) then
                   param(31) = lpert
                   npert = lpert
-                  write (msg, '(A)') "Neklab requires lpert (SIZE) = npert (.par) to work reliably. Forcing npert=lpert."
-                  call nek_log_message(msg, this_module, 'setup_nek')
+                  call nek_log_message('Neklab requires lpert (SIZE) = npert (.par) to work reliably. '//
+     &               'Forcing npert=lpert.', this_module, this_procedure)
                end if
       ! Deactivate OIFS.
                if (ifchar) then
                   write (msg, '(A)') "OIFS is not available for linearized solver. Turning it off."
-                  call nek_log_warning(msg, this_module, 'setup_nek')
+                  call nek_log_warning(msg, this_module, this_procedure)
                   ifchar = .false.
                end if
             else
@@ -173,23 +161,19 @@
       ! Set integration time
             if (endtime_ <= 0.0_dp) then
                write (msg, *) 'Invalid endtime specified. Endtime =', endtime_
-               call nek_stop_error(msg, this_module, 'setup_nek')
+               call nek_stop_error(msg, this_module, this_procedure)
             end if
             param(10) = endtime_
-            write (msg, '(A,F15.8)') padl('Set integration time: ', 30), param(10)
-            if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
  
       ! Force CFL to chosen limit
+            src = src_of(present(cfl_limit), SRC_NONE)
             if (cfl_limit_ < 0.0_dp .or. cfl_limit_ > 0.5_dp) then
-               write (msg, *) "Invalid target CFL. CLF_target =", cfl_limit_
-               call nek_log_warning(msg, this_module, 'setup_nek')
-               write (msg, *) "          Forcing it to", 0.5_dp
-               call nek_log_warning(msg, this_module, 'setup_nek')
+               write (msg, '(A,F10.6,A)') 'Invalid target CFL = ', cfl_limit_, '. Forcing it to 0.5.'
+               call nek_log_warning(msg, this_module, this_procedure)
                cfl_limit_ = 0.5_dp
+               src = SRC_FORCED
             end if
             param(26) = cfl_limit_
-            write (msg, '(A,F15.8)') padl('Set CFL limit: ', 30), param(26)
-            if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
  
       ! Force constant timestep if requested
             if (variable_dt_) then
@@ -200,7 +184,7 @@
                call compute_cfl(ctarg, vx, vy, vz, dt)
                if (dt <= 0.0_dp) then
                   call nek_stop_error('dt = 0 and a zero velocity field: no CFL to take dt from. '//
-     &            'Set dt > 0 in the .par or start from a non-zero field.', this_module, 'setup_nek')
+     &            'Set dt > 0 in the .par or start from a non-zero field.', this_module, this_procedure)
                end if
                param(12) = abs(dt)
                dtinit = param(12)
@@ -211,37 +195,28 @@
                do while (abs(param(12) - dt) > 0.0_dp) ! we need to repeat this until dt_in = dt_out
                   idt = idt + 1
                   if (idt > max_idt) then
-                     call nek_log_debug('max_idt reached.', this_module, 'setup_nek')
+                     call nek_log_debug('max_idt reached.', this_module, this_procedure)
                      exit
                   end if
                   dt = param(12)
                   call setdt
                end do
-               call nek_log_debug('Flushed dtold (subs1.f/setdt).', this_module, 'setup_nek')
+               call nek_log_debug('Flushed dtold (subs1.f/setdt).', this_module, this_procedure)
                ! set correct fintim
                fintim = param(10)
                if (fintim <= 0.0_dp) then
-                  write (msg, '(5X,A,F15.8)') padl('fintim (param(10)) = ', pad), fintim
-                  call nek_log_message(msg, this_module, 'setup_nek')
-                  write (msg, *) "When using variable dt fintim (param(10)) must be set to a valid value."
-                  call nek_stop_error(msg, this_module, 'setup_nek')
+                  write (msg, '(A,ES15.8,A)') 'When using variable dt fintim (param(10)) must be set '//
+     &               'to a valid value: fintim = ', fintim, '.'
+                  call nek_stop_error(msg, this_module, this_procedure)
                end if
                nsteps = 0
-               if (LNS) then
-                  write (msg, '(A,A)') padl('Set timestep: ', 30), 'read from baseflow'
-                  if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-               else
-                  write (msg, '(A,A)') padl('Set timestep: ', 30), 'variable dt'
-                  if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-                  write (msg, '(A,ES15.8)') padl('Set fintim: ', 30), fintim
-                  if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-               end if
+               dt_text = merge('read from baseflow', 'variable dt       ', LNS)
             else
                iffxdt = .true.
                if (dt <= 0.0_dp) then
                   if (if_vel_zero) call nek_stop_error('dt = 0 and a zero velocity field: '//
      &               'no CFL to take dt from. Set dt > 0 in the .par or start from a non-zero field.',
-     &               this_module, 'setup_nek')
+     &               this_module, this_procedure)
                   recompute_dt_ = .true.
                end if
                ! Recompute dt
@@ -251,16 +226,12 @@
                   dt = param(26)/ctarg; nsteps = ceiling(param(10)/dt)
                   dt = param(10)/nsteps; param(12) = dt
                   call compute_cfl(ctarg, vx, vy, vz, dt)
+                  write (msg, '(A,F10.6)') 'Recomputed dt/nsteps from the target CFL and the current '//
+     &               'base flow: effective CFL = ', ctarg
                   if (dt /= dt_old) then
-                     write (msg, '(5X,A)') 'Recomputing dt/nsteps/cfl from target_cfl and current baseflow.'
-                     call nek_log_information(msg, this_module, 'setup_nek')
-                     write (msg, '(5X,A,F15.8)') padl('effective CFL = ', pad), ctarg
-                     call nek_log_information(msg, this_module, 'setup_nek')
+                     call nek_log_information(msg, this_module, this_procedure)
                   else
-                     write (msg, '(5X,A)') 'Recomputing dt/nsteps/cfl from target_cfl and current baseflow.'
-                     call nek_log_debug(msg, this_module, 'setup_nek')
-                     write (msg, '(5X,A,F15.8)') padl('effective CFL = ', pad), ctarg
-                     call nek_log_debug(msg, this_module, 'setup_nek')
+                     call nek_log_debug(msg, this_module, this_procedure)
                   end if
                else
       ! dt may have been set to endtime/nsteps by an earlier call: guard the
@@ -270,16 +241,10 @@
                end if
                if (nsteps < 1) then
                   write (msg, '(A,ES15.8,A,ES15.8)') 'invalid step count: dt = ', dt, ', endtime = ', param(10)
-                  call nek_stop_error(msg, this_module, 'setup_nek')
+                  call nek_stop_error(msg, this_module, this_procedure)
                end if
                fintim = nsteps*dt
                param(12) = -abs(param(12))
-               write (msg, '(A,ES15.8)') padl('Force constant timestep: ', 30), -param(12)
-               if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-               write (msg, '(A,ES15.8)') padl('Set fintim: ', 30), fintim
-               if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-               write (msg, '(A,I15)') padl('Set nsteps: ', 30), nsteps
-               if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
             end if
  
       ! Set tolerances if requested
@@ -287,63 +252,98 @@
             param(22) = vtol_; TOLHDF = param(22); call bcast(TOLHDF,wdsize)
             restol(:) = param(22); call bcast(restol, (ldimt1+1)*wdsize)
             atol(:) = param(22); call bcast(atol, (ldimt1+1)*wdsize)
-            write (msg, '(A,ES15.8)') padl('Set pressure tol: ', 30), param(21)
-            if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
-            write (msg, '(A,ES15.8)') padl('Set velocity tol: ', 30), param(22)
-            if (nid == 0 .and. .not. silent_) print nekfmt, trim(msg)
  
       ! Broadcast parameters
             call bcast(param, 200*wdsize)
- 
-            if (nid == 0 .and. .not. silent_) then
-               print *, ''
-               print '("neklab ",A)', '############### SETUP COMPLETED ################'
-               print *, ''
+
+            if (.not. silent_) then
+               imode = 1
+               if (LNS) imode = merge(3, 2, transpose_)
+               state = [param(10), param(26), param(12), real(nsteps, dp), param(21), param(22),
+     &                  merge(1.0_dp, 0.0_dp, LNS .and. solve_baseflow_)]
+               changed = any(state /= last_state(:, imode))
+               last_state(:, imode) = state
+
+               if (full_summary) then
+                  call nek_status(.true.)
+               else
+                  if (nid == 0) then
+                     print *, ''
+                     print '("neklab ",A)', '################## SETUP NEK ###################'
+                     print *, ''
+                  end if
+                  call log_setting('Set integration time', param(10), src_of(present(endtime), SRC_NONE),
+     &                          this_module, this_procedure, vfmt='F20.8', lk=changed)
+                  call log_setting('Set CFL limit', param(26), src, this_module, this_procedure,
+     &                          vfmt='F20.8', lk=changed)
+                  if (variable_dt_) then
+                     call log_setting('Set timestep', dt_text, SRC_NONE, this_module, this_procedure, lk=changed)
+                     if (.not. LNS) call log_setting('Set fintim', fintim, SRC_NONE, this_module, this_procedure,
+     &                                            vfmt='F20.8', lk=changed)
+                  else
+                     call log_setting('Force constant timestep', -param(12), SRC_NONE, this_module, this_procedure,
+     &                             lk=changed)
+                     call log_setting('Set fintim', fintim, SRC_NONE, this_module, this_procedure,
+     &                             vfmt='F20.8', lk=changed)
+                     call log_setting('Set nsteps', nsteps, SRC_NONE, this_module, this_procedure, lk=changed)
+                  end if
+                  call log_setting('Set pressure tol', param(21), src_of(present(ptol), SRC_NONE),
+     &                          this_module, this_procedure, lk=changed)
+                  call log_setting('Set velocity tol', param(22), src_of(present(vtol), SRC_NONE),
+     &                          this_module, this_procedure, lk=changed)
+                  if (nid == 0) then
+                     print *, ''
+                     print '("neklab ",A)', '############### SETUP COMPLETED ################'
+                     print *, ''
+                  end if
+                  call nek_status(.false.)            ! one debug line
+               end if
             end if
- 
-      ! Print status
-            if (.not. silent_) call nek_status(full_summary)
- 
          end subroutine setup_nek
  
          subroutine setup_nonlinear_solver(recompute_dt, variable_dt, endtime, vtol, ptol, cfl_limit, solve_temperature, silent)
-            logical, optional, intent(in) :: recompute_dt
-            logical, optional, intent(in) :: variable_dt
+            logical,  optional, intent(in) :: recompute_dt
+            logical,  optional, intent(in) :: variable_dt
             real(dp), optional, intent(in) :: endtime
             real(dp), optional, intent(in) :: vtol
             real(dp), optional, intent(in) :: ptol
             real(dp), optional, intent(in) :: cfl_limit
-            logical, optional, intent(in) :: solve_temperature
-            logical, optional, intent(in) :: silent
+            logical,  optional, intent(in) :: solve_temperature
+            logical,  optional, intent(in) :: silent
             call setup_nek(LNS=.false., recompute_dt=recompute_dt, variable_dt=variable_dt,
      &   endtime = endtime, vtol = vtol, ptol = ptol, cfl_limit = cfl_limit, solve_temperature=solve_temperature,
      &   silent = silent)
          end subroutine setup_nonlinear_solver
  
          subroutine setup_linear_solver(transpose, solve_baseflow, recompute_dt, variable_dt, endtime, vtol, ptol, cfl_limit, solve_temperature, silent)
-            logical, optional, intent(in) :: transpose
-            logical, optional, intent(in) :: solve_baseflow
-            logical, optional, intent(in) :: recompute_dt
-            logical, optional, intent(in) :: variable_dt
+            logical,  optional, intent(in) :: transpose
+            logical,  optional, intent(in) :: solve_baseflow
+            logical,  optional, intent(in) :: recompute_dt
+            logical,  optional, intent(in) :: variable_dt
             real(dp), optional, intent(in) :: endtime
             real(dp), optional, intent(in) :: vtol
             real(dp), optional, intent(in) :: ptol
             real(dp), optional, intent(in) :: cfl_limit
-            logical, optional, intent(in) :: solve_temperature
-            logical, optional, intent(in) :: silent
+            logical,  optional, intent(in) :: solve_temperature
+            logical,  optional, intent(in) :: silent
             call setup_nek(LNS=.true., transpose=transpose, solve_baseflow=solve_baseflow, recompute_dt=recompute_dt,
      &   variable_dt=variable_dt, endtime = endtime, vtol = vtol, ptol = ptol, cfl_limit = cfl_limit, solve_temperature=solve_temperature,
      &   silent = silent)
          end subroutine setup_linear_solver
  
          subroutine nek_status(full_summary)
-            character(len=128) :: msg
+      !! Summary of the Nek state after a switch between the nonlinear and the
+      !! linearised solver (full_summary); otherwise one debug line.
             logical, optional, intent(in) :: full_summary
-            logical :: full_summary_
-            character(len=*), parameter :: nekfmt = '(5X,A)'
             character(len=*), parameter :: this_procedure = 'nek_status'
-            integer, parameter :: pad = 20
-            full_summary_ = optval(full_summary, .false.)
+            character(len=*), parameter :: nekfmt = '(5X,A)'
+
+            if (.not. optval(full_summary, .false.)) then
+               call nek_log_debug(trim(merge('LINEAR MODE   ', 'NONLINEAR MODE', ifpert)),
+     &                            this_module, this_procedure, nekfmt)
+               return
+            end if
+
       ! overview
             if (nid == 0) then
                print *, ''
@@ -352,63 +352,30 @@
             end if
  
             if (ifpert) then
-               if (full_summary_) then
-                  call nek_log_message('')
-                  call nek_log_message('LINEAR MODE:', this_module, this_procedure, nekfmt)
-                  write (msg, '(A,L15)') padl('ifpert: ', pad), ifpert
-                  call nek_log_message(msg, this_module, this_procedure, nekfmt)
-                  write (msg, '(A,I15)') padl('npert: ', pad), npert
-                  call nek_log_message(msg, this_module, this_procedure, nekfmt)
-                  if (ifadj) then
-                     write (msg, '(A,L15)') padl('adjoint mode: ', pad), ifadj
-                     call nek_log_message(msg, this_module, this_procedure, nekfmt)
-                  end if
-                  if (ifbase) then
-                     write (msg, '(A,L15)') padl('solve for baseflow: ', pad), ifbase
-                     call nek_log_message(msg, this_module, this_procedure, nekfmt)
-                  end if
-                  write (msg, '(A,L15)') padl('OIFS: ', pad), ifchar
-                  call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               else
-                  call nek_log_debug('LINEAR MODE', this_module, this_procedure, nekfmt)
-               end if
+               call nek_log_message('LINEAR MODE:', this_module, this_procedure, nekfmt)
+               call log_setting('ifpert', ifpert, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+               call log_setting('npert', npert, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+               if (ifadj)  call log_setting('adjoint mode', ifadj, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+               if (ifbase) call log_setting('solve for baseflow', ifbase, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
             else
-               if (full_summary_) then
-                  call nek_log_message('', this_module, this_procedure, nekfmt)
-                  call nek_log_message('NONLINEAR MODE:', this_module, this_procedure, nekfmt)
-                  write (msg, '(A,L15)') padl('OIFS: ', pad), ifchar
-                  call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               else
-                  call nek_log_debug('NONLINEAR MODE', this_module, this_procedure, nekfmt)
-               end if
+               call nek_log_message('NONLINEAR MODE:', this_module, this_procedure, nekfmt)
             end if
-            if (full_summary_) then
-      ! params
-               call nek_log_message('PARAMETERS:', this_module, this_procedure, nekfmt)
-               write (msg, '(A,F15.8)') padl('endtime: ', pad), param(10)
-               call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               if (param(12) >= 0.0_dp) then
-                  if (ifpert) then
-                     write (msg, '(A,A)') padl('variable dt: ', pad), 'read from bflow'
-                  else
-                     write (msg, '(A,A)') padl('variable dt: ', pad), ' set at runtime'
-                  end if
-               else
-                  write (msg, '(A,ES15.8)') padl('dt: ', pad), abs(param(12))
-               end if
-               call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               if (nsteps > 0) then
-                  write (msg, '(A,I15)') padl('nsteps: ', pad), nsteps
-                  call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               end if
-               write (msg, '(A,F15.4)') padl('target CFL: ', pad), param(26)
-               call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               write (msg, '(A,ES15.4)') padl('pressure tol: ', pad), param(21)
-               call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               write (msg, '(A,ES15.4)') padl('velocity tol: ', pad), param(22)
-               call nek_log_message(msg, this_module, this_procedure, nekfmt)
-               call nek_log_message('')
+            call log_setting('OIFS', ifchar, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+ 
+      ! parameters
+            call nek_log_message('PARAMETERS:', this_module, this_procedure, nekfmt)
+            call log_setting('endtime', param(10), SRC_NONE, this_module, this_procedure, vfmt='F20.8', lfmt=nekfmt)
+            if (param(12) >= 0.0_dp) then
+               call log_setting('variable dt', trim(merge('read from baseflow', 'set at runtime    ', ifpert)),
+     &                          SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+            else
+               call log_setting('dt', abs(param(12)), SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
             end if
+            if (nsteps > 0) call log_setting('nsteps', nsteps, SRC_NONE, this_module, this_procedure, lfmt=nekfmt)
+            call log_setting('target CFL', param(26), SRC_NONE, this_module, this_procedure, vfmt='F20.4', lfmt=nekfmt)
+            call log_setting('pressure tol', param(21), SRC_NONE, this_module, this_procedure, vfmt='ES20.4', lfmt=nekfmt)
+            call log_setting('velocity tol', param(22), SRC_NONE, this_module, this_procedure, vfmt='ES20.4', lfmt=nekfmt)
+ 
             if (nid == 0) then
                print *, ''
                print '("neklab ",A)', '################## NEK STATUS ##################'
@@ -416,99 +383,41 @@
             end if
          end subroutine nek_status
  
-         subroutine nek_log_message(msg, module, procedure, fmt)
-            character(len=*), intent(in) :: msg
-            character(len=*), optional, intent(in) :: module, procedure, fmt
+         subroutine set_fldindex(file_prefix, fldindex, delete_old) !file numbering suffix counter
+            character(len=3), intent(in) :: file_prefix
+            integer, intent(in) :: fldindex
+            logical, optional, intent(in) :: delete_old
             ! internal
-            character(len=256) :: fmt_
-            if (present(fmt)) then
-               fmt_ = fmt
-            else
-               fmt_ = default_fmt('', module, procedure)
-            end if
-            call log_message(msg, module, procedure)          ! LK: I/O rank only
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
-         end subroutine nek_log_message
- 
-         subroutine nek_log_warning(msg, module, procedure, fmt)
-            character(len=*), intent(in) :: msg
-            character(len=*), optional, intent(in) :: module, procedure, fmt
-            ! internal
-            character(len=256) :: fmt_
-            if (present(fmt)) then
-               fmt_ = fmt
-            else
-               fmt_ = default_fmt('WARNING:', module, procedure)
-            end if
-            call log_warning(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
-         end subroutine nek_log_warning
- 
-         subroutine nek_log_debug(msg, module, procedure, fmt)
-            character(len=*), intent(in) :: msg
-            character(len=*), optional, intent(in) :: module
-            character(len=*), optional, intent(in) :: procedure
-            character(len=*), optional, intent(in) :: fmt
-            ! internal
-            character(len=128) :: fmt_
-            if (present(fmt)) then
-               fmt_ = fmt
-            else
-               fmt_ = default_fmt('DEBUG:', module, procedure)
-            end if
-            call log_debug(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
-         end subroutine nek_log_debug
- 
-         subroutine nek_log_information(msg, module, procedure, fmt)
-            character(len=*), intent(in) :: msg
-            character(len=*), optional, intent(in) :: module
-            character(len=*), optional, intent(in) :: procedure
-            character(len=*), optional, intent(in) :: fmt
-            ! internal
-            character(len=128) :: fmt_
-            if (present(fmt)) then
-               fmt_ = fmt
-            else
-               fmt_ = default_fmt('INFO:', module, procedure)
-            end if
-            call log_debug(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
-         end subroutine nek_log_information
- 
-         subroutine nek_stop_error(msg, module, procedure, fmt)
-            character(len=*), intent(in) :: msg
-            character(len=*), optional, intent(in) :: module
-            character(len=*), optional, intent(in) :: procedure
-            character(len=*), optional, intent(in) :: fmt
-            call stop_error(msg, module=module, procedure=procedure)
-         end subroutine nek_stop_error
- 
-         function default_fmt(prefix, module, procedure) result(fmt)
-            character(len=*), optional, intent(in) :: prefix, module, procedure
-            character(len=256) :: fmt
-            character(len=200) :: s
-            s = ''
-            if (present(prefix)) s = trim(prefix)
-            if (present(module)) then
-               s = trim(s)//' '//trim(module)
-               if (present(procedure)) s = trim(s)//' %'
-            end if
-            if (present(procedure)) s = trim(s)//' '//trim(procedure)//' :'
-            write (fmt, '("(",A,",1X,A)")') '"'//trim(adjustl(s))//'"'
-         end function default_fmt
- 
-         subroutine set_fldindex(file_prefix, fldindex) !file numbering suffix counter
-            character(len=3) :: file_prefix
-            integer :: fldindex
-            ! internal
+            character(len=128) :: msg
             integer :: iprefix
             integer :: nopen(99,2)
             common /RES_WANT/ nopen
+            character(len=128) :: fname
+            integer :: i, iu, ios
+            logical :: exists
             ! function
             integer :: i_find_prefix
       !     change prepost.f line 1094 from "save nopen" to "common /RES_WANT/ nopen"
             iprefix          = i_find_prefix(file_prefix,99)
             nopen(iprefix,1) = fldindex - 1
+            if (optval(delete_old, .false.)) then
+            ! All files written in this run (up to the counter), then any left over
+            ! from earlier runs, up to the first missing number.
+               msg = 'Deleting old field files with prefix '//trim(file_prefix)
+               call nek_log_warning(msg, this_module, 'set_fldindex')
+               if (nid == 0) then
+                  do i = 1, 99999
+                     write(fname, '(A,A,A,I5.5)') file_prefix, trim(session), '0.f', i
+                     inquire(file=trim(fname), exist=exists)
+                     if (.not. exists) then
+                        if (i > nopen(iprefix,1)) exit
+                        cycle
+                     end if
+                     open(newunit=iu, file=trim(fname), status='old', iostat=ios)
+                     if (ios == 0) close(iu, status='delete')
+                  end do
+               end if
+               call nekgsync()
+            end if
          end subroutine set_fldindex
       end module neklab_nek_setup

@@ -2,57 +2,19 @@
          implicit none
       contains
          module procedure init_nek_temp_system
-         character(len=128) :: msg
          character(len=*), parameter :: this_procedure = 'init_nek_temp_system'
-         character(len=*), parameter :: from_par = '      [.par]'
-         character(len=*), parameter :: default  = '      [default]'
-         character(len=*), parameter :: from_usr = '      [.usr]'
-         integer, parameter :: pad = 25
-         associate (opts => self%opts)
-            ! save minimal tolerances from .par file
-            opts%ptol_min_par = param(21)
-            opts%vtol_min_par = param(22)
-            write(msg,'(A,ES15.8,A)') padl("min values for ptol: ",pad), opts%ptol_min_par,from_par
-            call nek_log_message(msg, this_module, this_procedure)
-            write(msg,'(A,ES15.8,A)') padl("min values for vtol: ",pad), opts%vtol_min_par,from_par
-            call nek_log_message(msg, this_module, this_procedure)
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+         ! minimal tolerances: from the .par at the first init only
+            call set_option('min values for ptol', opts%ptol_min_par, param(21), SRC_PAR, m, p)
+            call set_option('min values for vtol', opts%vtol_min_par, param(22), SRC_PAR, m, p)
 
-            if (present(cfl_limit)) then
-               opts%cfl_limit = cfl_limit
-               param(26) = cfl_limit
-               write(msg,'(A,F15.8,A)') padl("CFL limit: ",pad), opts%cfl_limit, from_usr
-            else if (opts%cfl_limit == 0.0_dp) then
-               opts%cfl_limit = param(26)
-               write(msg,'(A,F15.8,A)') padl("CFL limit: ",pad), opts%cfl_limit, from_par
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (present(p2v_factor)) then
-               opts%p2v_factor = p2v_factor
-               write(msg,'(A,ES15.8,A)') padl("vtol/ptol ratio: ",pad), opts%p2v_factor, from_usr
-            else if (opts%p2v_factor == 0.0_dp) then
-               opts%p2v_factor = param(22) / param(21)
-               write(msg,'(A,ES15.8,A)') padl("vtol/ptol ratio: ",pad), opts%p2v_factor, from_par
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (present(recompute_dt)) then
-               opts%recompute_dt = recompute_dt
-               write(msg,'(A,L15,A)') padl("recompute_dt: ",pad), opts%recompute_dt, from_usr
-            else
-               opts%recompute_dt = .true.
-               write(msg,'(A,L15,A)') padl("recompute_dt: ",pad), opts%recompute_dt, default
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (present(newton_tol_factor)) then
-               opts%newton_tol_factor = newton_tol_factor
-               write(msg,'(A,ES15.8,A)') "newton_tol_factor: ", opts%newton_tol_factor, from_usr
-            else if (opts%newton_tol_factor == 0.0_dp) then
-               opts%newton_tol_factor = 0.1_dp
-               write(msg,'(A,ES15.8,A)') "newton_tol_factor: ", opts%newton_tol_factor, default
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
+         ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
+            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p,
+     &                      newton_tol_factor)
 
             opts%is_set = .true.
          end associate
