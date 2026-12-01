@@ -4,6 +4,9 @@ One case folder per analysis, each with its own .usr:
 
    test/regression/cylinder_steady_newton/     NewtonFp   Newton for the steady base flow
    test/regression/cylinder_steady_stability/  Eigs       direct + adjoint eigenpairs of it
+   test/regression/cylinder_periodic_orbit_newton/
+                                               NewtonUpo         Newton for the periodic orbit
+                                               NewtonUpoFourier  the same, Fourier base flow
 
 Each Analysis below becomes Cylinder<name>Fast and Cylinder<name>Full.
 """
@@ -137,4 +140,37 @@ NEWTON_UPO = Analysis(
    ),
 )
 
-globals().update(make_tests(NEWTON_FP, EIGS, NEWTON_UPO, module=__name__, prefix="Cylinder"))
+# --- Periodic orbit, Jacobian with the Fourier base flow --------------------------
+# Same case and .usr as NewtonUpo (bf_mode = 1). It must converge to the orbit of
+# NewtonUpo: those reference fields are its field_errors reference. The phase
+# condition pins the converged point to the section through the start, whatever
+# the Jacobian, so upo_error stays small although the Newton path differs.
+NEWTON_UPO_FOURIER = Analysis(
+   case=CYLINDER_PERIODIC,
+   name="NewtonUpoFourier",
+   reference="cylinder/newton_upo_fourier",
+   needs=(NEWTON_UPO,),
+   reference_fields={
+      "ref_UPO.fld":        f"{NEWTON_UPO_REF}/UPO_ref.fld",
+      "ref_UPO_period.txt": f"{NEWTON_UPO_REF}/UPO_period_ref.txt",
+   },
+   checks=["newton_upo.started_off_periodic_orbit", "newton_upo.fourier_modes_ready"],
+   compare={"upo_period": 1e-6, "upo_norm": 1e-6},          # its own values.json
+   field_errors={"upo_period_error": 1e-6, "upo_error": 1e-5},
+   bounds={"upo_fourier_err": (0.0, 1e-5)},
+   fast=dict(
+      settings={"bf_mode": 1},
+      inputs={
+         "UPO.fld":        f"{NEWTON_UPO_REF}/UPO_ref.fld",
+         "UPO_period.txt": f"{NEWTON_UPO_REF}/UPO_period_ref.txt",
+      },
+      field_errors={"upo_period_error": 1e-5, "upo_error": 1e-4},
+   ),
+   full=dict(
+      settings={"bf_mode": 1, "if_load_BF": False, "period_file": "",
+                "noise_level": 0.0, "period_shift": 0.0},
+   ),
+)
+
+globals().update(make_tests(NEWTON_FP, EIGS, NEWTON_UPO, NEWTON_UPO_FOURIER,
+                            module=__name__, prefix="Cylinder"))

@@ -23,4 +23,4 @@ writeToFieldFile = yes
 residualTol = 1.0E-10
 residualProj = yes
 density = 1.0
-viscosity = -100.0
+viscosity = -180.0
