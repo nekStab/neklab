@@ -113,7 +113,7 @@
                recompute_dt_ = optval(recompute_dt, .false.)
             end if
             if (.not. recompute_dt_ .and. dt <= 0.0_dp) then
-               write(msg, '(A,ES8.1,A,F8.6,A)') 'dt =', dt, ' (.par) and recompute_dt =', recompute_dt_, '.'
+               write(msg, '(A,ES8.1,A,L1,A)') 'dt =', dt, ' (.par) and recompute_dt =', recompute_dt_, '.'
                call nek_stop_error(msg, this_module, 'setup_nek')
             end if
  
@@ -472,7 +472,7 @@
             else
                fmt_ = default_fmt('INFO:', module, procedure)
             end if
-            call log_debug(msg, module, procedure)
+            call log_information(msg, module, procedure)
             if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
          end subroutine nek_log_information
  
