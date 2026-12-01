@@ -16,6 +16,7 @@
          use LightKrylov, only: abstract_system_rdp, abstract_jacobian_linop_rdp
          use LightKrylov_Logger
          use LightKrylov_utils, only: assert_shape
+         use neklab_logging
       ! Extensions of the abstract vector types to nek data format.
          use neklab_vectors
          use neklab_linops

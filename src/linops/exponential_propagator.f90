@@ -2,79 +2,38 @@
          implicit none
       contains
          module procedure init_exptA
-         logical :: silent_
-         character(len=128) :: msg
          character(len=*), parameter :: this_procedure = 'exptA_init'
-         character(len=*), parameter :: from_par = '      [.par]'
-         character(len=*), parameter :: default  = '      [default]'
-         character(len=*), parameter :: from_usr = '      [.usr]'
-         integer, parameter :: pad = 25
+         logical :: silent_
          silent_ = optval(silent, .false.)
-         associate (opts => self%opts)
-            ! save minimal tolerances from .par file
-            opts%ptol_min_par = param(21)
-            opts%vtol_min_par = param(22)
-            write(msg,'(A,ES15.8,A)') padl("min values for ptol: ",pad), opts%ptol_min_par,from_par
-            call nek_log_message(msg, this_module, this_procedure)
-            write(msg,'(A,ES15.8,A)') padl("min values for vtol: ",pad), opts%vtol_min_par,from_par
-            call nek_log_message(msg, this_module, this_procedure)
-            
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+         ! minimal tolerances: from the .par at every init (keep=.false.)
+            call set_option('min values for ptol', opts%ptol_min_par, param(21), SRC_PAR, m, p, keep=.false.)
+            call set_option('min values for vtol', opts%vtol_min_par, param(22), SRC_PAR, m, p, keep=.false.)
+      
+         ! base flow
             if (present(bf)) then
                self%baseflow = bf
-               write(msg,'(A,ES15.8,A)') padl("baseflow: ",pad),opts%ptol_min_par,from_usr
-               call nek_log_message(msg, this_module, this_procedure)
+               call log_setting('baseflow norm', self%baseflow%norm(), SRC_USR, m, p)
             end if
+      
+         ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+      
+         ! tolerances: vtol = ptol * vtol/ptol ratio
+            call set_option('pressure tol', opts%ptol, param(21), SRC_PAR, m, p, ptol)
+            opts%vtol = opts%ptol * opts%p2v_factor
+            param(21) = opts%ptol
+            param(22) = opts%vtol
+            call log_setting('velocity tol', opts%vtol, SRC_NONE, m, p)
 
-            if (present(cfl_limit)) then
-               opts%cfl_limit = cfl_limit
-               param(26) = cfl_limit
-               write(msg,'(A,F15.8,A)') padl("CFL limit: ",pad), opts%cfl_limit, from_usr
-            else if (opts%cfl_limit == 0.0_dp) then
-               opts%cfl_limit = param(26)
-               write(msg,'(A,F15.8,A)') padl("CFL limit: ",pad), opts%cfl_limit, from_par
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (present(p2v_factor)) then
-               opts%p2v_factor = p2v_factor
-               write(msg,'(A,ES15.8,A)') padl("vtol/ptol ratio: ",pad), opts%p2v_factor, from_usr
-            else if (opts%p2v_factor == 0.0_dp) then
-               opts%p2v_factor = param(22) / param(21)
-               write(msg,'(A,ES15.8,A)') padl("vtol/ptol ratio: ",pad), opts%p2v_factor, from_par
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (present(ptol)) then
-               opts%ptol = ptol
-               param(21) = ptol
-               write(msg,'(A,ES15.8,A)') padl("pressure tol: ",pad), opts%ptol, from_usr
-               call nek_log_message(msg, this_module, this_procedure)
-               opts%vtol = opts%ptol * opts%p2v_factor
-               param(22) = opts%ptol * opts%p2v_factor
-               write(msg,'(A,ES15.8,A)') padl("velocity tol: ",pad), opts%vtol, from_usr
-               call nek_log_message(msg, this_module, this_procedure)
-            else if (opts%ptol == 0.0_dp) then
-               opts%ptol = param(21)
-               write(msg,'(A,ES15.8,A)') padl("pressure tol: ",pad), opts%ptol, from_par
-               call nek_log_message(msg, this_module, this_procedure)
-               opts%vtol = opts%ptol * opts%p2v_factor
-               param(22) = opts%ptol * opts%p2v_factor
-               write(msg,'(A,ES15.8,A)') padl("velocity tol: ",pad), opts%vtol, from_par
-               call nek_log_message(msg, this_module, this_procedure)
-            end if
-
-            if (present(recompute_dt)) then
-               opts%recompute_dt = recompute_dt
-               write(msg,'(A,L15,A)') padl("recompute_dt: ",pad), opts%recompute_dt, from_usr
-            else
-               opts%recompute_dt = .true.
-               write(msg,'(A,L15,A)') padl("recompute_dt: ",pad), opts%recompute_dt, default
-            end if
-            call nek_log_message(msg, this_module, this_procedure)
+         ! recompute_dt
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
             
          ! For the baseflow field for dt/nsteps/cfl computation.
             call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-            call nek_log_information("Set self%baseflow -> vx, vy, vz, pr, t", this_module, this_procedure)
+            call nek_log_information("Set self%baseflow -> vx, vy, vz, pr, t", m, p)
          ! Setup Nek5000 for perturbation solver.
             call setup_linear_solver(solve_baseflow    = .false.,
      &                               solve_temperature = .false.,

@@ -5,124 +5,34 @@
          logical :: has_phase_ref = .false.
       contains
          module procedure init_nek_upo_system
-         character(len=128) :: msg
          character(len=*), parameter :: this_procedure = 'init_nek_upo_system'
-         character(len=*), parameter :: from_par = '      [.par]'
-         character(len=*), parameter :: default  = '      [default]'
-         character(len=*), parameter :: from_usr = '      [.usr]'
-         character(len=15) :: origin
-         integer, parameter :: pad = 25
-         associate (opts => self%opts)
-            ! save minimal tolerances from .par file
-            origin = ''
-            if (opts%ptol_min_par == 0.0_dp) then
-               origin = from_par
-               opts%ptol_min_par = param(21)
-            end if
-            write(msg,'(A,ES15.8,A)') padl("min values for ptol: ",pad), opts%ptol_min_par,trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-            if (opts%vtol_min_par == 0.0_dp) then
-               origin = from_par
-               opts%vtol_min_par = param(22)
-            end if
-            write(msg,'(A,ES15.8,A)') padl("min values for vtol: ",pad), opts%vtol_min_par,trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
+         character(len=128) :: msg
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+            ! minimal tolerances: from the .par at the first init only
+            call set_option('min values for ptol', opts%ptol_min_par, param(21), SRC_PAR, m, p)
+            call set_option('min values for vtol', opts%vtol_min_par, param(22), SRC_PAR, m, p)
 
-            origin = ''
-            if (present(cfl_limit)) then
-               opts%cfl_limit = cfl_limit
-               param(26) = cfl_limit
-               origin = from_usr
-            else if (opts%cfl_limit == 0.0_dp) then
-               opts%cfl_limit = param(26)
-               origin = from_par
-            end if
-            write(msg,'(A,F15.8,A)') padl("CFL limit: ",pad), opts%cfl_limit, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
+            ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
+            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p,
+     &                      newton_tol_factor)
 
-            origin = ''
-            if (present(p2v_factor)) then
-               opts%p2v_factor = p2v_factor
-               origin = from_usr
-            else if (opts%p2v_factor == 0.0_dp) then
-               opts%p2v_factor = param(22) / param(21)
-               origin = from_par
-            end if
-            write(msg,'(A,ES15.8,A)') padl("vtol/ptol ratio: ",pad), opts%p2v_factor, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
+            ! base flow of the linearised runs (the mode goes back to BF_COSOLVE when omitted)
+            call set_option('baseflow mode', opts%baseflow_mode, BF_COSOLVE, SRC_DEFAULT, m, p,
+     &                      baseflow_mode, keep=.false.)
+            call set_option('fourier_kmax', opts%fourier_kmax, 32, SRC_DEFAULT, m, p, fourier_kmax)
+            call set_option('fourier_tol', opts%fourier_tol, 1.0e-6_dp, SRC_DEFAULT, m, p, fourier_tol)
+            call set_option('fourier_stride', opts%fourier_stride, 1, SRC_DEFAULT, m, p, fourier_stride)
 
-            origin = ''
-            if (present(recompute_dt)) then
-               opts%recompute_dt = recompute_dt
-               origin = from_usr
-            else
-               opts%recompute_dt = .true.
-               origin = default
-            end if
-            write(msg,'(A,L15,A)') padl("recompute_dt: ",pad), opts%recompute_dt, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-            origin = ''
-            if (present(newton_tol_factor)) then
-               opts%newton_tol_factor = newton_tol_factor
-               origin = from_usr
-            else if (opts%newton_tol_factor == 0.0_dp) then
-               opts%newton_tol_factor = 0.1_dp
-               origin = default
-            end if
-            write(msg,'(A,ES15.8,A)') padl("newton_tol_factor: ",pad), opts%newton_tol_factor, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-      ! Base flow of the linearised runs
-            origin = ''
-            if (present(baseflow_mode)) then
-               opts%baseflow_mode = baseflow_mode
-               origin = from_usr
-            else
-               opts%baseflow_mode = BF_COSOLVE
-               origin = default
-            end if
-            write(msg,'(A,I15,A)') padl("baseflow mode: ",pad), opts%baseflow_mode, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-            origin = ''
-            if (present(fourier_kmax)) then
-               opts%fourier_kmax = fourier_kmax
-               origin = from_usr
-            else if (opts%fourier_kmax == 0) then
-               opts%fourier_kmax = 32
-               origin = default
-            end if
-            write(msg,'(A,I15,A)') padl("fourier_kmax: ",pad), opts%fourier_kmax, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-            origin = ''
-            if (present(fourier_tol)) then
-               opts%fourier_tol = fourier_tol
-               origin = from_usr
-            else if (opts%fourier_tol == 0.0_dp) then
-               opts%fourier_tol = 1e-6_dp
-               origin = default
-            end if
-            write(msg,'(A,ES15.8,A)') padl("fourier_tol: ",pad), opts%fourier_tol, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-            origin = ''
-            if (present(fourier_stride)) then
-               opts%fourier_stride = fourier_stride
-               origin = from_usr
-            else if (opts%fourier_stride == 0) then
-               opts%fourier_stride = 1
-               origin = default
-            end if
-            write(msg,'(A,I15,A)') padl("fourier_stride: ",pad), opts%fourier_stride, trim(origin)
-            call nek_log_message(msg, this_module, this_procedure)
-
-            if (opts%baseflow_mode .ne. BF_COSOLVE .and. 
-     &          opts%baseflow_mode .ne. BF_FOURIER) then
+            if (opts%baseflow_mode /= BF_COSOLVE .and. opts%baseflow_mode /= BF_FOURIER) then
                write(msg,'(A,I0)') 'Unknown baseflow_mode ', opts%baseflow_mode
-               call nek_stop_error(msg, this_module, this_procedure)
+               call nek_stop_error(msg, m, p)
             end if
+            if (opts%baseflow_mode == BF_FOURIER .and. ifheat) call nek_stop_error(
+     &         'baseflow_mode = BF_FOURIER does not support temperature yet.', m, p)
 
             opts%is_set = .true.
          end associate
