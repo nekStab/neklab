@@ -2,8 +2,8 @@
       !---------------------------------------
       !-----     LightKrylov Imports     -----
       !---------------------------------------
-         use stdlib_sorting, only: sort, sort_index
-         use stdlib_linalg, only: eig
+         use stdlib_sorting, only: sort
+         use stdlib_linalg, only: eig, eigh
          use stdlib_optval, only: optval
       ! Default real kind.
          use LightKrylov, only: dp
@@ -19,13 +19,13 @@
          use neklab_nek_setup, only: nek_stop_error, nek_log_debug, nek_log_message, nek_log_information
          use neklab_utils, only: nek2vec, vec2nek
          use neklab_nek_setup, only: setup_linear_solver
-         use neklab_linops, only: apply_L
+         use neklab_linops, only: LNS_apply
          implicit none
          include "SIZE"
          include "TOTAL"
          include "ADJOINT"
          private
-         character(len=*), parameter, private :: this_module = 'neklab_linops'
+         character(len=*), parameter, private :: this_module = 'neklab_otd'
          character(len=*), parameter, private :: logfile_Ls = 'Ls.dat'
          character(len=*), parameter, private :: logfile_Lr = 'Lr.dat'
       
@@ -84,8 +84,9 @@
             type is (nek_dvector)
                select type (vec_out)
                type is (nek_dvector)
-                  call apply_L(vec_out%vx, vec_out%vy, vec_out%vz,
-     & vec_in%vx, vec_in%vy, vec_in%vz, vec_in%pr, trans = .false.)
+                  call vec_out%zero()
+                  call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr, 
+     &                           vec_in%vx, vec_in%vy, vec_in%vz, vx, vy, vz, trans=.false.)
                class default
                   call type_error('vec_out','nek_dvector','OUT',this_module,'apply_LNS')
                end select
@@ -105,8 +106,9 @@
             type is (nek_dvector)
                select type (vec_out)
                type is (nek_dvector)
-                  call apply_L(vec_out%vx, vec_out%vy, vec_out%vz,
-     & vec_in%vx, vec_in%vy, vec_in%vz, vec_in%pr, trans = .true.)
+               call vec_out%zero()
+               call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr, 
+  &                           vec_in%vx, vec_in%vy, vec_in%vz, vx, vy, vz, trans=.true.)
                class default
                   call type_error('vec_out','nek_dvector','OUT',this_module,'apply_adjLNS')
                end select
@@ -206,7 +208,7 @@
          subroutine spectral_analysis(self, Lr, sigma, svec, lambda, eigvec, ifprint)
       ! Linear Operator.
             class(nek_otd), intent(in) :: self
-            real(dp), dimension(self%r, self%r), intent(out) :: Lr
+            real(dp), dimension(self%r, self%r), intent(in) :: Lr
             real(dp), dimension(self%r), intent(out) :: sigma
             real(dp), dimension(self%r, self%r), intent(out) :: svec
             complex(dp), dimension(self%r), intent(out) :: lambda
@@ -215,6 +217,8 @@
       ! internals
             real(dp), dimension(self%r) :: s
             real(dp), dimension(self%r, self%r) :: Lsym
+            real(dp), dimension(self%r) :: ls
+            real(dp), dimension(self%r, self%r) :: vs
             complex(dp), dimension(self%r) :: l
             complex(dp), dimension(self%r, self%r) :: v
             integer :: i, r
@@ -226,14 +230,11 @@
       
       ! compute eigenvalues of the symmetrized operator
             Lsym = 0.5_dp*(Lr + transpose(Lr))
-            call eig(Lsym, l, right=v)
-            s = real(l)
-            call sort_index(s, idx, reverse=.true.)
+            call eigh(Lsym, ls, vectors=vs)
             do i = 1, r
-               sigma(i) = l(idx(i))
-               svec(:, i) = v(:, idx(i))
+               sigma(i)   = ls(   r + 1 - i)
+               svec(:, i) = vs(:, r + 1 - i)
             end do
-            call sort(sigma, reverse=.true.)
             if (ifprint) then
                write (msg, '(I10,1X,F15.8,*(1X,E15.8))') istep, time, sigma
                call nek_log_message(msg, this_module, 'OTD Ls')
@@ -286,6 +287,8 @@
             call mxm(vyp, lv, real(eigvec), r, vyr, r)
             if (if3d) then
                call mxm(vzp, lv, real(eigvec), r, vzr, r)
+            else
+               vzr = 0.0_dp
             end if
       !! project modes (imaginary part)
       !      call mxm(vxp, lv,aimag(eigvec), r, vxi, r)
@@ -313,9 +316,13 @@
             r = self%r
             call mxm(vxp, lv, Lr - Phi, r, OTDfx, r)
             call mxm(vyp, lv, Lr - Phi, r, OTDfy, r)
-            call mxm(vzp, lv, Lr - Phi, r, OTDfz, r)
+            if (if3d) then
+               call mxm(vzp, lv, Lr - Phi, r, OTDfz, r)
+            else
+               call rzero(vzp, lv)
+            end if
             do i = 1, r
-               call set_neklab_forcing(OTDfx(:, i), OTDfy(:, i), OTDfy(:, i), ipert=i)
+               call set_neklab_forcing(OTDfx(:, i), OTDfy(:, i), OTDfz(:, i), ipert=i)
             end do
          end subroutine generate_forcing
       
