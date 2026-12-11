@@ -147,7 +147,7 @@
             do istep = 1, nsteps
       ! Update the resolvent forcing for the corresponding time.
                alpha = exp(sign*im_cdp*omega*time)
-               call resolvent_forcing%axpby(zero_cdp, forcing, alpha)
+               call resolvent_forcing%axpby(alpha, forcing, zero_cdp)
                associate (force => resolvent_forcing%re)
                   call set_neklab_forcing(force%vx, force%vy, force%vz, ipert=1)
                end associate
@@ -174,7 +174,7 @@
             real(dp), parameter :: tol = 1.0e-6_dp
             real(dp) :: alpha
       ! Initialize S = I - exptA.
-            S = axpby_linop_rdp(Id_rdp(), exptA, 1.0_dp, -1.0_dp)
+            S%A = Id_rdp(); S%B = exptA; S%alpha = 1.0_dp; S%beta = -1.0_dp
             call x%zero()
       ! GMRES call.
             call logger_setup(nio=0, log_level=information_level, log_stdout=.true., log_timestamp=.true.)
