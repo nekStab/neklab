@@ -296,7 +296,7 @@
       contains
       
          subroutine compute_fdot(vec)
-            class(nek_ext_dvector), intent(out) :: vec
+            class(nek_ext_dvector), intent(inout) :: vec
       ! internal
             type(nek_ext_dvector) :: vec_in
       ! copy initial condition

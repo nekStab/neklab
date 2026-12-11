@@ -84,7 +84,7 @@
       
          subroutine nek2vec_prt(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
-            type(nek_dvector), intent(out) :: vec
+            type(nek_dvector), intent(inout) :: vec
             real(kind=dp), dimension(lv, lpert), intent(in) :: vx_
             real(kind=dp), dimension(lv, lpert), intent(in) :: vy_
             real(kind=dp), dimension(lv, lpert), intent(in) :: vz_
@@ -92,13 +92,14 @@
             real(kind=dp), dimension(lx1*ly1*lz1*lelt, ldimt, lpert), intent(in) :: t_
 
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
+            if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
 
          end subroutine nek2vec_prt
       
          subroutine nek2vec_std(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
-            type(nek_dvector), intent(out) :: vec
+            type(nek_dvector), intent(inout) :: vec
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
@@ -106,6 +107,7 @@
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
 
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
+            if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
 
          end subroutine nek2vec_std
@@ -176,7 +178,7 @@
       
          subroutine nek2ext_vec_prt(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
-            type(nek_ext_dvector), intent(out) :: vec
+            type(nek_ext_dvector), intent(inout) :: vec
             real(kind=dp), dimension(lv, 1), intent(in) :: vx_
             real(kind=dp), dimension(lv, 1), intent(in) :: vy_
             real(kind=dp), dimension(lv, 1), intent(in) :: vz_
@@ -184,13 +186,14 @@
             real(kind=dp), dimension(lt, ldimt, 1), intent(in) :: t_
       
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
+            if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
       
          end subroutine nek2ext_vec_prt
       
          subroutine nek2ext_vec_std(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
-            type(nek_ext_dvector), intent(out) :: vec
+            type(nek_ext_dvector), intent(inout) :: vec
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
             real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
@@ -198,6 +201,7 @@
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
       
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
+            if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
       
          end subroutine nek2ext_vec_std

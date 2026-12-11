@@ -17,6 +17,15 @@
          complex(kind=dp), parameter :: im_cdp = cmplx(0.0_dp, 1.0_dp, kind=dp)
       
          public :: mth_rand
+
+         ! storage space for restart fields
+         type :: nek_rst_storage
+            integer :: nrst = 0 ! number of restart fields stored
+            real(dp), allocatable :: vx(:,:), vy(:,:), vz(:,:), pr(:,:), theta(:,:,:)
+         end type
+         type, extends(nek_rst_storage) :: nek_ext_rst_storage
+            real(dp), allocatable :: T(:)
+         end type
       
       !----------------------------------------
       !-----     NEK REAL VECTOR TYPE     -----
@@ -36,13 +45,13 @@
          contains
             private
             ! required basic type-bound procedures
+            procedure, pass(self), public :: init_like => nek_dinit_like
             procedure, pass(self), public :: zero => nek_dzero
             procedure, pass(self), public :: rand => nek_drand
             procedure, pass(self), public :: scal => nek_dscal
             procedure, pass(self), public :: axpby => nek_daxpby
             procedure, pass(self), public :: dot => nek_ddot
             procedure, pass(self), public :: get_size => nek_dsize
-            procedure, pass(self), public :: init_like => nek_dinit_like
             ! additional type-bound procedures
             procedure, pass(self), public :: save_rst => dsave_rst
             procedure, pass(self), public :: get_rst => dget_rst
@@ -210,7 +219,7 @@
 
             module subroutine ext_dget_rst(self, vec_rst, irst)
                class(nek_ext_dvector), intent(in) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_rst
+               class(abstract_vector_rdp), intent(inout) :: vec_rst
                integer, intent(in) :: irst
             end subroutine
             
@@ -305,7 +314,7 @@
 
             module subroutine zget_rst(self, vec_rst, irst)
                class(nek_zvector), intent(in) :: self
-               class(abstract_vector_cdp), intent(out) :: vec_rst
+               class(abstract_vector_cdp), intent(inout) :: vec_rst
                integer, intent(in) :: irst
             end subroutine
 
