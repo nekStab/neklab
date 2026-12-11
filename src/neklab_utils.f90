@@ -36,7 +36,9 @@
          public :: outpost_nek, abs_outpost_nek
       ! miscellaneous
          public :: nopcopy
-      
+      ! initialization and deallocation of nek vectors bases
+         public :: nek_init_basis, nek_free_basis
+
       ! Nek vector utilities
          interface nek2vec
             module procedure nek2vec_std
@@ -56,6 +58,17 @@
             module procedure abstract_vec2nek_std
             module procedure abstract_vec2nek_prt
          end interface
+
+         interface nek_init_basis
+            module procedure nek_init_basis_d
+            module procedure nek_init_basis_ext
+            module procedure nek_init_basis_z
+         end interface nek_init_basis
+
+         interface nek_free_basis
+            module procedure nek_free_basis_rdp
+            module procedure nek_free_basis_cdp
+         end interface nek_free_basis
       
          interface outpost_nek
             module procedure outpost_dnek_vector
@@ -449,6 +462,54 @@
                call abs_outpost_znek_vector(vec(i), prefix)
             end do
          end subroutine abs_outpost_znek_basis
+
+      ! The caller allocates and deallocates the array itself:
+      !    allocate(X(n)); call nek_init_basis(X, use_rst=.true.)
+      !    ...
+      !    call nek_free_basis(X); deallocate(X)
+
+         subroutine nek_init_basis_d(X, use_rst)
+            type(nek_dvector), intent(inout) :: X(:)
+            logical, optional, intent(in) :: use_rst
+            integer :: i
+            do i = 1, size(X)
+               call X(i)%init(use_rst=use_rst)
+            end do
+         end subroutine nek_init_basis_d
+
+         subroutine nek_init_basis_ext(X, use_rst)
+            type(nek_ext_dvector), intent(inout) :: X(:)
+            logical, optional, intent(in) :: use_rst
+            integer :: i
+            do i = 1, size(X)
+               call X(i)%init(use_rst=use_rst)
+            end do
+         end subroutine nek_init_basis_ext
+
+         subroutine nek_init_basis_z(X, use_rst)
+            type(nek_zvector), intent(inout) :: X(:)
+            logical, optional, intent(in) :: use_rst
+            integer :: i
+            do i = 1, size(X)
+               call X(i)%init(use_rst=use_rst)
+            end do
+         end subroutine nek_init_basis_z
+
+         subroutine nek_free_basis_rdp(X)
+            class(abstract_vector_rdp), intent(inout) :: X(:)
+            integer :: i
+            do i = 1, size(X)
+               call X(i)%free()
+            end do
+         end subroutine nek_free_basis_rdp
+
+         subroutine nek_free_basis_cdp(X)
+            class(abstract_vector_cdp), intent(inout) :: X(:)
+            integer :: i
+            do i = 1, size(X)
+               call X(i)%free()
+            end do
+         end subroutine nek_free_basis_cdp
 
          subroutine require_init(ready, procedure)
       ! Clean stop when a vector is used before init()/init_like().

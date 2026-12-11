@@ -95,6 +95,7 @@
       ! Various utilities.
          public :: nek2vec, vec2nek
          public :: setup_nonlinear_solver, setup_linear_solver
+         public :: nek_init_basis, nek_free_basis
          public :: outpost_nek
 
       ! Logging
