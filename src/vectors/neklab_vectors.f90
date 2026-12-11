@@ -42,6 +42,7 @@
             procedure, pass(self), public :: axpby => nek_daxpby
             procedure, pass(self), public :: dot => nek_ddot
             procedure, pass(self), public :: get_size => nek_dsize
+            procedure, pass(self), public :: init_like => nek_dinit_like
             ! additional type-bound procedures
             procedure, pass(self), public :: save_rst => dsave_rst
             procedure, pass(self), public :: get_rst => dget_rst
@@ -91,6 +92,11 @@
             integer pure module function nek_dsize(self) result(n)
                class(nek_dvector), intent(in) :: self
             end function
+
+            module subroutine nek_dinit_like(self, mold)
+               class(nek_dvector), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: mold
+            end subroutine
             
             module subroutine dsave_rst(self, vec_rst, irst)
                class(nek_dvector), intent(inout) :: self
@@ -139,6 +145,7 @@
             procedure, pass(self), public :: axpby => nek_ext_daxpby
             procedure, pass(self), public :: dot => nek_ext_ddot
             procedure, pass(self), public :: get_size => nek_ext_dsize
+            procedure, pass(self), public :: init_like => nek_ext_dinit_like
             ! additional type-bound procedures
             procedure, pass(self), public :: save_rst => ext_dsave_rst
             procedure, pass(self), public :: get_rst => ext_dget_rst
@@ -190,6 +197,11 @@
                class(nek_ext_dvector), intent(in) :: self
             end function
 
+            module subroutine nek_ext_dinit_like(self, mold)
+               class(nek_ext_dvector), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: mold
+            end subroutine
+
             module subroutine ext_dsave_rst(self, vec_rst, irst)
                class(nek_ext_dvector), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_rst
@@ -219,7 +231,7 @@
          type, extends(abstract_vector_cdp), public :: nek_zvector
             type(nek_dvector) :: re
             type(nek_dvector) :: im
-            integer, private :: nrst
+            integer, private :: nrst = 0
          contains
             private
             ! required basic type-bound procedures
@@ -229,6 +241,7 @@
             procedure, pass(self), public :: axpby => nek_zaxpby
             procedure, pass(self), public :: dot => nek_zdot
             procedure, pass(self), public :: get_size => nek_zsize
+            procedure, pass(self), public :: init_like => nek_zinit_like
             ! additional type-bound procedures
             procedure, pass(self), public :: save_rst => zsave_rst
             procedure, pass(self), public :: get_rst => zget_rst
@@ -278,6 +291,11 @@
             integer pure module function nek_zsize(self) result(n)
                class(nek_zvector), intent(in) :: self
             end function
+
+            module subroutine nek_zinit_like(self, mold)
+               class(nek_zvector), intent(inout) :: self
+               class(abstract_vector_cdp), intent(in) :: mold
+            end subroutine
 
             module subroutine zsave_rst(self, vec_rst, irst)
                class(nek_zvector), intent(inout) :: self

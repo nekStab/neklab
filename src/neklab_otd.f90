@@ -79,7 +79,7 @@
       ! Input vector.
             class(abstract_vector_rdp), intent(in) :: vec_in
       ! Output vector.
-            class(abstract_vector_rdp), intent(out) :: vec_out
+            class(abstract_vector_rdp), intent(inout) :: vec_out
             select type (vec_in)
             type is (nek_dvector)
                select type (vec_out)
@@ -100,7 +100,7 @@
       ! Input vector.
             class(abstract_vector_rdp), intent(in) :: vec_in
       ! Output vector.
-            class(abstract_vector_rdp), intent(out) :: vec_out
+            class(abstract_vector_rdp), intent(inout) :: vec_out
             select type (vec_in)
             type is (nek_dvector)
                select type (vec_out)

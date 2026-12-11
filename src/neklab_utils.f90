@@ -92,6 +92,7 @@
             real(kind=dp), dimension(lx1*ly1*lz1*lelt, ldimt, lpert), intent(in) :: t_
 
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
+            vec%is_initialized = .true.
 
          end subroutine nek2vec_prt
       
@@ -105,6 +106,7 @@
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
 
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
+            vec%is_initialized = .true.
 
          end subroutine nek2vec_std
       
@@ -182,6 +184,7 @@
             real(kind=dp), dimension(lt, ldimt, 1), intent(in) :: t_
       
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
+            vec%is_initialized = .true.
       
          end subroutine nek2ext_vec_prt
       
@@ -195,6 +198,7 @@
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
       
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
+            vec%is_initialized = .true.
       
          end subroutine nek2ext_vec_std
       

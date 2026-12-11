@@ -179,20 +179,38 @@
          select type (vec)
          type is (nek_ext_dvector)
 
-            call           add2s2(self%vx,          vec%vx,          alpha, lvn)
-            call           add2s2(self%vy,          vec%vy,          alpha, lvn)
-            if (if3d) call add2s2(self%vz,          vec%vz,          alpha, lvn)
-            call           add2s2(self%pr,          vec%pr,          alpha, lpn)
-            if (ifto) call add2s2(self%theta(:, 1), vec%theta(:, 1), alpha, lvn)
-            if (ldimt > 1) then
-               do m = 2, ldimt
-                  if (ifpsco(m - 1)) then
-                     call  add2s2(self%theta(:, m), vec%theta(:, m), alpha, lvn)
-                  end if
-               end do
-            end if
+            if (beta == 0.0_dp) then
+               call           cmult2(self%vx,          vec%vx,          alpha, lvn)
+               call           cmult2(self%vy,          vec%vy,          alpha, lvn)
+               if (if3d) call cmult2(self%vz,          vec%vz,          alpha, lvn)
+               call           cmult2(self%pr,          vec%pr,          alpha, lpn)
+               if (ifto) call cmult2(self%theta(:, 1), vec%theta(:, 1), alpha, lvn)
+               if (ldimt > 1) then
+                  do m = 2, ldimt
+                     if (ifpsco(m - 1)) then
+                        call  cmult2(self%theta(:, m), vec%theta(:, m), alpha, lvn)
+                     end if
+                  end do
+               end if
 
-            self%T = self%T + alpha*vec%T
+               self%T = alpha*vec%T
+            else
+               call self%scal(beta)
+               call           add2s2(self%vx,          vec%vx,          alpha, lvn)
+               call           add2s2(self%vy,          vec%vy,          alpha, lvn)
+               if (if3d) call add2s2(self%vz,          vec%vz,          alpha, lvn)
+               call           add2s2(self%pr,          vec%pr,          alpha, lpn)
+               if (ifto) call add2s2(self%theta(:, 1), vec%theta(:, 1), alpha, lvn)
+               if (ldimt > 1) then
+                  do m = 2, ldimt
+                     if (ifpsco(m - 1)) then
+                        call  add2s2(self%theta(:, m), vec%theta(:, m), alpha, lvn)
+                     end if
+                  end do
+               end if
+
+               self%T = self%T + alpha*vec%T
+            end if
 
             ! restart fields
             if (beta == 0.0_dp) then
@@ -281,6 +299,16 @@
                if (ifpsco(m - 1)) n = n + lvn
             end do
          end if
+         end procedure
+
+         module procedure nek_ext_dinit_like
+         ! fixed-size storage: every instance is conformant
+         select type (mold)
+         type is (nek_ext_dvector)
+            self%is_initialized = .true.
+         class default
+            call type_error('mold','nek_ext_dvector','IN',this_module,'nek_dinit_like')
+         end select
          end procedure
 
          module procedure ext_dsave_rst

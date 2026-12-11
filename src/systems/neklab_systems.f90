@@ -102,25 +102,25 @@
             module subroutine nonlinear_map(self, vec_in, vec_out, atol)
                class(nek_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map
       
             module subroutine jac_exptA_matvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_matvec
       
             module subroutine jac_exptA_rmatvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_rmatvec
 
             module subroutine jac_exptA_compute_rst(self, vec_out, nrst)
                class(nek_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -173,25 +173,25 @@
             module subroutine nonlinear_map_temp(self, vec_in, vec_out, atol)
                class(nek_temp_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_temp
       
             module subroutine jac_exptA_temp_matvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_matvec
       
             module subroutine jac_exptA_temp_rmatvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_rmatvec
 
             module subroutine jac_exptA_temp_compute_rst(self, vec_out, nrst)
                class(nek_temp_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -264,25 +264,25 @@
             module subroutine nonlinear_map_upo(self, vec_in, vec_out, atol)
                class(nek_upo_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_upo
 
             module subroutine jac_direct_map(self, vec_in, vec_out)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_direct_map
       
             module subroutine jac_adjoint_map(self, vec_in, vec_out)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_adjoint_map
 
             module subroutine jac_compute_rst(self, vec_out, nrst)
                class(nek_upo_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 

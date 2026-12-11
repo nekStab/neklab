@@ -90,13 +90,19 @@
       ! Scratch array.
          select type (vec)
          type is (nek_zvector)
-         
-            wrk = vec
+            if (beta == zero_cdp) then
+               call nek_daxpby( alpha%re, vec%re, 0.0_dp, self%re)
+               call nek_daxpby(-alpha%im, vec%im, 1.0_dp, self%re)
+               call nek_daxpby( alpha%re, vec%im, 0.0_dp, self%im)
+               call nek_daxpby( alpha%im, vec%re, 1.0_dp, self%im)
+            else
+               wrk = vec
       ! Scale vectors before addition.
-            call self%scal(beta); call wrk%scal(alpha)
+               call self%scal(beta); call wrk%scal(alpha)
       ! Vector addition.
-            call nek_daxpby(1.0_dp, wrk%re, 1.0_dp, self%re)
-            call nek_daxpby(1.0_dp, wrk%im, 1.0_dp, self%im)
+               call nek_daxpby(1.0_dp, wrk%re, 1.0_dp, self%re)
+               call nek_daxpby(1.0_dp, wrk%im, 1.0_dp, self%im)
+            end if
          class default
             call type_error('vec','nek_zvector','IN',this_module,'nek_zaxpby')
          end select
@@ -126,6 +132,17 @@
                if (ifpsco(m - 1)) n = n + lvn
             end do
          end if
+         end procedure
+
+         module procedure nek_zinit_like
+         select type (mold)
+         type is (nek_zvector)
+            self%re%is_initialized = .true.
+            self%im%is_initialized = .true.
+            self%is_initialized = .true.
+         class default
+            call type_error('mold','nek_zvector','IN',this_module,'nek_zinit_like')
+         end select
          end procedure
 
          module procedure zsave_rst
