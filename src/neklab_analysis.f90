@@ -4,7 +4,7 @@
          use stdlib_logger, only: information_level, warning_level, debug_level, error_level, all_level, success
          use LightKrylov, only: dp, eigs, svds, save_eigenspectrum
          use LightKrylov, only: gmres_rdp
-         use LightKrylov, only: initialize_krylov_subspace, orthonormalize_basis, zero_basis, rand_basis
+         use LightKrylov, only: orthonormalize_basis, zero_basis, rand_basis, free_basis
          use LightKrylov, only: linear_combination, innerprod
          use LightKrylov, only: newton, newton_dp_opts
          use LightKrylov_Logger
@@ -35,7 +35,7 @@
       
       contains
       
-         subroutine linear_stability_analysis_fixed_point(exptA, kdim, nev, adjoint, X0)
+         subroutine linear_stability_analysis_fixed_point(exptA, kdim, nev, adjoint, X0, use_rst, work)
             class(abstract_exptA_linop_rdp), intent(inout) :: exptA
       !! Operator whose stability properties are to be investigated.
             integer, intent(in) :: kdim
@@ -44,8 +44,13 @@
       !! Desired number of eigenpairs to converge.
             logical, intent(in), optional :: adjoint
       !! Whether direct or adjoint analysis should be conducted.
-		      type(nek_dvector), optional, intent(in) :: X0
+            type(nek_dvector), optional, intent(in) :: X0
       !! Initial guess for the eigenvectors
+            logical, optional, intent(in) :: use_rst
+      !! Krylov vectors with restart storage (default .false.). The workspace copies the layout of eigvecs.
+            class(abstract_vector_rdp), optional, intent(inout) :: work(:)
+      !! Krylov workspace owned by the caller, at least eigs_work_size(nev, kdim) vectors.
+      !! Allocated by the caller (e.g. allocate(work(n), mold=bf)); shaped by eigs, never freed here.
       
       ! Eigenvalue computation related variables.
             character(len=*), parameter :: this_procedure = 'stability_main'
@@ -73,12 +78,15 @@
                adjoint_ = .false.
             end if
       
-      ! Allocate eigenvectors and initialize Krylov basis.
-            allocate (eigvecs(nev)); call zero_basis(eigvecs)
+      ! Allocate eigenvectors (they are also the mold of the Krylov workspace).
+            allocate (eigvecs(nev))
+            do i = 1, nev
+               call eigvecs(i)%init(use_rst=optval(use_rst, .false.))
+            end do
       
       ! Run the eigenvalue analysis.
             call eigs(exptA, eigvecs, eigvals, residuals, info, x0=X0, kdim=kdim,
-     &                  transpose=adjoint_, write_intermediate=.true.)
+     &                  transpose=adjoint_, write_intermediate=.true., work=work)
       
       ! Transform eigenspectrum to continuous-time representation.
             eigvals = log(eigvals)/exptA%tau
@@ -91,8 +99,7 @@
       
       ! Export eigenfunctions to disk.
             call outpost_nek(eigvecs(:nev), file_prefix)
-
-            call nek_log_message('Exiting eigenvalue computation.', this_module, this_procedure)
+            call free_basis(eigvecs); deallocate(eigvecs)
 
       ! Finalize exptA timings
             call exptA%finalize_timer()
@@ -104,13 +111,17 @@
             
          end subroutine linear_stability_analysis_fixed_point
       
-         subroutine transient_growth_analysis_fixed_point(exptA, nsv, kdim)
+         subroutine transient_growth_analysis_fixed_point(exptA, nsv, kdim, use_rst, uwork, vwork)
             class(abstract_exptA_linop_rdp), intent(inout) :: exptA
       !! Operator whose singular value decomposition needs to be computed.
             integer, intent(in) :: nsv
       !! Desired number of singular triplets.
             integer, intent(in) :: kdim
       !! Maximum dimension of the Krylov subspace in LightKrylov.
+            logical, optional, intent(in) :: use_rst
+      !! Krylov vectors with restart storage (default .false.).
+            class(abstract_vector_rdp), optional, intent(inout) :: uwork(:), vwork(:)
+      !! Krylov workspaces owned by the caller, at least svds_work_size(nsv, kdim) vectors each.
       
       ! Singular value decomposition.
             character(len=*), parameter :: this_procedure = 'transient_growth_main'
@@ -129,11 +140,15 @@
             call timer%add_timer('Transient Growth Fixed Point', start=.true.)
 
       ! Allocate singular vectors.
-            allocate (U(nsv)); call initialize_krylov_subspace(U)
-            allocate (V(nsv)); call initialize_krylov_subspace(V)
+            allocate (U(nsv), V(nsv))
+            do i = 1, nsv
+               call U(i)%init(use_rst=optval(use_rst, .false.))
+               call V(i)%init(use_rst=optval(use_rst, .false.))
+            end do
       
       ! Call to LightKrylov.
-            call svds(exptA, U, S, V, residuals, info, kdim=kdim, write_intermediate=.true.)
+            call svds(exptA, U, S, V, residuals, info, kdim=kdim, write_intermediate=.true.,
+     &                uwork=uwork, vwork=vwork)
       
       ! Save singular spectrum to disk.
             if (nid == 0) then
@@ -145,6 +160,7 @@
       ! Export optimal perturbations and optimal responses.
             file_prefix = "prt"; call outpost_nek(V(:nsv), file_prefix)
             file_prefix = "rsp"; call outpost_nek(U(:nsv), file_prefix)
+            call free_basis(U); call free_basis(V); deallocate(U, V)
 
       ! Finalize exptA timings
             call exptA%finalize_timer()
@@ -155,7 +171,7 @@
       
          end subroutine transient_growth_analysis_fixed_point
       
-         subroutine newton_fixed_point_iteration(sys, bf, tol, tol_mode, input_is_fixed_point)
+         subroutine newton_fixed_point_iteration(sys, bf, tol, tol_mode, input_is_fixed_point, work)
             class(abstract_system_rdp), intent(inout) :: sys
       !! System for which a fixed point is sought
             class(abstract_vector_rdp), intent(inout) :: bf
@@ -166,6 +182,8 @@
       !! constant or dynamic tolerances?
             logical, optional, intent(out) :: input_is_fixed_point
       !! optional flag to return whether the intial condition is a fixed point (and no new solution is computed)
+            class(abstract_vector_rdp), optional, intent(inout) :: work(:)
+      !! Workspace owned by the caller, at least newton_work_size(gmres_work_size()) vectors.
       
       ! Misc
             character(len=*), parameter :: this_procedure = 'newton_main'
@@ -188,9 +206,11 @@
       
       ! Call to LightKrylov.
             if (tol_mode_ == 1) then
-               call newton(sys, bf, gmres_rdp, info, atol=tol, options=opts, scheduler=nek_constant_tol, meta=meta)
+               call newton(sys, bf, gmres_rdp, info, atol=tol, options=opts, scheduler=nek_constant_tol, meta=meta,
+     &                     work=work)
             else
-		         call newton(sys, bf, gmres_rdp, info, atol=tol, options=opts, scheduler=nek_dynamic_tol, meta=meta)
+               call newton(sys, bf, gmres_rdp, info, atol=tol, options=opts, scheduler=nek_dynamic_tol, meta=meta,
+     &                     work=work)
 		      end if
       
       ! Outpost initial condition.
@@ -247,7 +267,10 @@
             allocate (sigma(r), svec(r, r)); sigma = 0.0_dp; svec = 0.0_dp
             allocate (lambda(r), eigvec(r, r)); lambda = 0.0_dp; eigvec = 0.0_dp
             allocate (Lr(r, r), Phi(r, r)); Lr = 0.0_dp; Phi = 0.0_dp
-            allocate (Lu(r), source=OTD%baseflow); call zero_basis(Lu)
+            allocate (Lu(r))
+            do i = 1, r
+               call Lu(i)%init()
+            end do
       
       ! Intgrate the nonlinear equations forward
             time = 0.0_dp
@@ -334,6 +357,8 @@
 
                end if ! istep >= otd_startstep
             end do ! istep ... nsteps
+
+            call free_basis(Lu); deallocate(Lu)
 
       ! Finalize matvec timings
             call OTD%finalize_timer()

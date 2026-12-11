@@ -104,9 +104,9 @@
                class(abstract_vector_rdp), intent(in) :: mold
             end subroutine
       
-            module subroutine nek_dinit(self, rst)
+            module subroutine nek_dinit(self, use_rst)
                class(nek_dvector), intent(inout) :: self
-               logical, optional, intent(in) :: rst
+               logical, optional, intent(in) :: use_rst
             end subroutine
       
             module subroutine nek_dfree(self)
@@ -211,9 +211,9 @@
                class(abstract_vector_rdp), intent(in) :: mold
             end subroutine
 
-            module subroutine nek_ext_dinit(self, rst)
+            module subroutine nek_ext_dinit(self, use_rst)
                class(nek_ext_dvector), intent(inout) :: self
-               logical, optional, intent(in) :: rst
+               logical, optional, intent(in) :: use_rst
             end subroutine
       
             module subroutine nek_ext_dfree(self)
@@ -315,9 +315,9 @@
                class(abstract_vector_cdp), intent(in) :: mold
             end subroutine
 
-            module subroutine nek_zinit(self, rst)
+            module subroutine nek_zinit(self, use_rst)
                class(nek_zvector), intent(inout) :: self
-               logical, optional, intent(in) :: rst
+               logical, optional, intent(in) :: use_rst
             end subroutine
             
             module subroutine nek_zfree(self)

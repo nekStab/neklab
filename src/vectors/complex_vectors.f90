@@ -10,8 +10,8 @@
       !-----------------------------------------
 
          module procedure nek_zinit
-         call nek_dinit(self%re, rst)
-         call nek_dinit(self%im, rst)
+         call nek_dinit(self%re, use_rst)
+         call nek_dinit(self%im, use_rst)
          self%is_initialized = .true.
          end procedure
 

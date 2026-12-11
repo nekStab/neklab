@@ -129,8 +129,10 @@
             r = self%r
       
       ! allocate variables
-            allocate (self%basis(r), source=self%baseflow)
-            call zero_basis(self%basis)
+            allocate (self%basis(r))
+            do i = 1, r
+               call self%basis(i)%init()
+            end do
       
             loadIC = .false.
             if (opts%n_usrIC < 0) then

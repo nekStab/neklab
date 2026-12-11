@@ -8,9 +8,9 @@
 
          module procedure nek_ext_dinit
       ! Allocate the fields (Nek layout) and set them to zero.
-      ! rst = .true. also allocates the restart storage (lorder-1 levels).
+      ! use_rst = .true. also allocates the restart storage (lorder-1 levels).
          call alloc_fields(self%vx, self%vy, self%vz, self%pr, self%theta)
-         if (optval(rst, .false.)) then
+         if (optval(use_rst, .false.)) then
             if (.not. allocated(self%rst)) allocate(self%rst)
             call alloc_rst_arrays(self%rst)
          else
@@ -353,7 +353,7 @@
 
          ! sanity checks
          if (.not. allocated(self%rst)) then
-            msg = 'No restart storage: call init(rst=.true.) or check has_rst_storage() first.'
+            msg = 'No restart storage: call init(use_rst=.true.) or check has_rst_storage() first.'
             call stop_error(msg, this_module, this_procedure)
          end if
          if (irst < 1 .or. irst > lrst) then
