@@ -11,13 +11,12 @@
          use LightKrylov, only: abstract_linop_rdp, abstract_vector_rdp
          use LightKrylov, only: orthonormalize_basis, zero_basis, rand_basis
          use LightKrylov_Utils, only: abstract_opts
-      ! Logging
-         use LightKrylov_Logger
       ! Extensions of the abstract vector types to nek data format.
          use neklab_vectors
          use neklab_nek_forcing, only: neklab_forcing, set_neklab_forcing
          use neklab_nek_setup, only: nek_stop_error, nek_log_debug, nek_log_message, nek_log_information
-         use neklab_utils, only: nek2vec, vec2nek
+         use neklab_utils, only: nek2vec, vec2nek, nek_init_basis
+         use neklab_logging, only: type_error
          use neklab_nek_setup, only: setup_linear_solver
          use neklab_linops, only: apply_L
          implicit none

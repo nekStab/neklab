@@ -1,4 +1,4 @@
-module neklab_analysis
+      module neklab_analysis
          use stdlib_stats_distribution_normal, only: normal => rvs_normal
          use stdlib_optval, only: optval
          use stdlib_logger, only: information_level, warning_level, debug_level, error_level, all_level, success
