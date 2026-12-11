@@ -1,10 +1,10 @@
-      module neklab_analysis
+module neklab_analysis
          use stdlib_stats_distribution_normal, only: normal => rvs_normal
          use stdlib_optval, only: optval
          use stdlib_logger, only: information_level, warning_level, debug_level, error_level, all_level, success
          use LightKrylov, only: dp, eigs, svds, save_eigenspectrum
          use LightKrylov, only: gmres_rdp
-         use LightKrylov, only: orthonormalize_basis, zero_basis, rand_basis, free_basis
+         use LightKrylov, only: orthonormalize_basis, zero_basis, rand_basis
          use LightKrylov, only: linear_combination, innerprod
          use LightKrylov, only: newton, newton_dp_opts
          use LightKrylov_Logger
@@ -80,9 +80,7 @@
       
       ! Allocate eigenvectors (they are also the mold of the Krylov workspace).
             allocate (eigvecs(nev))
-            do i = 1, nev
-               call eigvecs(i)%init(use_rst=optval(use_rst, .false.))
-            end do
+            call nek_init_basis(eigvecs, use_rst=use_rst)
       
       ! Run the eigenvalue analysis.
             call eigs(exptA, eigvecs, eigvals, residuals, info, x0=X0, kdim=kdim,
@@ -99,7 +97,7 @@
       
       ! Export eigenfunctions to disk.
             call outpost_nek(eigvecs(:nev), file_prefix)
-            call free_basis(eigvecs); deallocate(eigvecs)
+            call nek_free_basis(eigvecs); deallocate(eigvecs)
 
       ! Finalize exptA timings
             call exptA%finalize_timer()
@@ -141,10 +139,8 @@
 
       ! Allocate singular vectors.
             allocate (U(nsv), V(nsv))
-            do i = 1, nsv
-               call U(i)%init(use_rst=optval(use_rst, .false.))
-               call V(i)%init(use_rst=optval(use_rst, .false.))
-            end do
+            call nek_init_basis(U, use_rst=use_rst)
+            call nek_init_basis(V, use_rst=use_rst)
       
       ! Call to LightKrylov.
             call svds(exptA, U, S, V, residuals, info, kdim=kdim, write_intermediate=.true.,
@@ -160,7 +156,7 @@
       ! Export optimal perturbations and optimal responses.
             file_prefix = "prt"; call outpost_nek(V(:nsv), file_prefix)
             file_prefix = "rsp"; call outpost_nek(U(:nsv), file_prefix)
-            call free_basis(U); call free_basis(V); deallocate(U, V)
+            call nek_free_basis(U); call nek_free_basis(V); deallocate(U, V)
 
       ! Finalize exptA timings
             call exptA%finalize_timer()
@@ -268,9 +264,7 @@
             allocate (lambda(r), eigvec(r, r)); lambda = 0.0_dp; eigvec = 0.0_dp
             allocate (Lr(r, r), Phi(r, r)); Lr = 0.0_dp; Phi = 0.0_dp
             allocate (Lu(r))
-            do i = 1, r
-               call Lu(i)%init()
-            end do
+            call nek_init_basis(Lu)
       
       ! Intgrate the nonlinear equations forward
             time = 0.0_dp
@@ -358,7 +352,7 @@
                end if ! istep >= otd_startstep
             end do ! istep ... nsteps
 
-            call free_basis(Lu); deallocate(Lu)
+            call nek_free_basis(Lu); deallocate(Lu)
 
       ! Finalize matvec timings
             call OTD%finalize_timer()

@@ -3,7 +3,7 @@
       !-----     LightKrylov Imports     -----
       !---------------------------------------
          use stdlib_sorting, only: sort, sort_index
-         use stdlib_linalg, only: eig
+         use stdlib_linalg, only: eig, eigh
          use stdlib_optval, only: optval
       ! Default real kind.
          use LightKrylov, only: dp
@@ -130,9 +130,7 @@
       
       ! allocate variables
             allocate (self%basis(r))
-            do i = 1, r
-               call self%basis(i)%init()
-            end do
+            call nek_init_basis(self%basis, use_rst=.true.)
       
             loadIC = .false.
             if (opts%n_usrIC < 0) then
@@ -217,6 +215,8 @@
       ! internals
             real(dp), dimension(self%r) :: s
             real(dp), dimension(self%r, self%r) :: Lsym
+            real(dp), dimension(self%r) :: ls
+            real(dp), dimension(self%r, self%r) :: vs
             complex(dp), dimension(self%r) :: l
             complex(dp), dimension(self%r, self%r) :: v
             integer :: i, r
@@ -228,14 +228,11 @@
       
       ! compute eigenvalues of the symmetrized operator
             Lsym = 0.5_dp*(Lr + transpose(Lr))
-            call eig(Lsym, l, right=v)
-            s = real(l)
-            call sort_index(s, idx, reverse=.true.)
+            call eigh(Lsym, ls, vectors=vs)
             do i = 1, r
-               sigma(i) = l(idx(i))
-               svec(:, i) = v(:, idx(i))
+               sigma(i) = ls(r - i + 1)
+               svec(:, i) = vs(:, r - i + 1)
             end do
-            call sort(sigma, reverse=.true.)
             if (ifprint) then
                write (msg, '(I10,1X,F15.8,*(1X,E15.8))') istep, time, sigma
                call nek_log_message(msg, this_module, 'OTD Ls')
@@ -288,6 +285,8 @@
             call mxm(vyp, lv, real(eigvec), r, vyr, r)
             if (if3d) then
                call mxm(vzp, lv, real(eigvec), r, vzr, r)
+            else
+               call rzero(vzp, lv)
             end if
       !! project modes (imaginary part)
       !      call mxm(vxp, lv,aimag(eigvec), r, vxi, r)
@@ -317,7 +316,7 @@
             call mxm(vyp, lv, Lr - Phi, r, OTDfy, r)
             call mxm(vzp, lv, Lr - Phi, r, OTDfz, r)
             do i = 1, r
-               call set_neklab_forcing(OTDfx(:, i), OTDfy(:, i), OTDfy(:, i), ipert=i)
+               call set_neklab_forcing(OTDfx(:, i), OTDfy(:, i), OTDfz(:, i), ipert=i)
             end do
          end subroutine generate_forcing
       
