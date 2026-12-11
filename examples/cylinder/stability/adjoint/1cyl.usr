@@ -1,26 +1,30 @@
 c-----------------------------------------------------------------------
       subroutine userchk
+      use lightkrylov, only: eigs_work_size
       use neklab
       include "SIZE"
       include "TOTAL"
       integer :: i
 
-        type(nek_dvector), allocatable :: bf, wrk_vec1, wrk_vec2
+        type(nek_dvector), allocatable :: bf, work(:)
         type(exptA_linop), allocatable :: exptA
         integer, parameter :: kdim = 128, nev = 2
 
         if (istep.eq.0) then
             ! Load baseflow.
+            allocate(bf); call bf%init()
             call load_fld("BF_1cyl0.f00001")
-            allocate(bf) ; call nek2vec(bf, vx, vy, vz, pr, t)
-            call vec2nek(vx, vy, vz, pr, t, bf)
+            call nek2vec(bf, vx, vy, vz, pr, t)
 
             ! Exponential propagator.
             exptA = exptA_linop(1.0_dp, bf) ; call exptA%init()
 
             ! Stability analysis.
+            allocate(work(eigs_work_size(nev, kdim)))
             call linear_stability_analysis_fixed_point(exptA, kdim, nev, adjoint=.true.)
  
+            call nek_free_basis(work); deallocate(work)
+            call bf%free; deallocate(bf)
             call nek_end()
         endif
       return
@@ -105,8 +109,12 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
+      use neklab
       include 'SIZE'
       include 'TOTAL'
+
+      ! Setup logger
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
    
       return
       end
