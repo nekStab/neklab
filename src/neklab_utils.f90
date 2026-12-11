@@ -91,6 +91,7 @@
             real(kind=dp), dimension(lp, lpert), intent(in) :: pr_
             real(kind=dp), dimension(lx1*ly1*lz1*lelt, ldimt, lpert), intent(in) :: t_
 
+            call require_init(allocated(vec%vx), 'nek2vec_prt')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
             if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
@@ -106,6 +107,7 @@
             real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
 
+            call require_init(allocated(vec%vx), 'nek2vec_std')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
             if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
@@ -121,6 +123,7 @@
             real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
       
+            call require_init(allocated(vec%vx), 'vec2nek_std')
             call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
       
          end subroutine vec2nek_std
@@ -134,6 +137,7 @@
             real(kind=dp), dimension(lp, 1), intent(out) :: pr_
             real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
       
+            call require_init(allocated(vec%vx), 'vec2nek_prt')
             call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
       
          end subroutine vec2nek_prt
@@ -149,6 +153,7 @@
             select type (vec)
             type is (nek_dvector)
 
+               call require_init(allocated(vec%vx), 'abstract_vec2nek_std')
                call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
 
             class default
@@ -167,6 +172,7 @@
             select type (vec)
             type is (nek_dvector)
 
+               call require_init(allocated(vec%vx), 'abstract_vec2nek_prt')
                call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
 
             class default
@@ -185,6 +191,7 @@
             real(kind=dp), dimension(lp, 1), intent(in) :: pr_
             real(kind=dp), dimension(lt, ldimt, 1), intent(in) :: t_
       
+            call require_init(allocated(vec%vx), 'nek2ext_vec_prt')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
             if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
@@ -200,6 +207,7 @@
             real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
       
+            call require_init(allocated(vec%vx), 'nek2ext_vec_std')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
             if (vec%has_rst_fields()) call vec%clear_rst_fields()
             vec%is_initialized = .true.
@@ -215,6 +223,7 @@
             real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
             real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
       
+            call require_init(allocated(vec%vx), 'ext_vec2nek_std')
             call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
       
          end subroutine ext_vec2nek_std
@@ -228,6 +237,7 @@
             real(kind=dp), dimension(lp, 1), intent(out) :: pr_
             real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
       
+            call require_init(allocated(vec%vx), 'ext_vec2nek_prt')
             call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
       
          end subroutine ext_vec2nek_prt
@@ -243,6 +253,7 @@
             select type (vec)
             type is (nek_ext_dvector)
 
+               call require_init(allocated(vec%vx), 'abstract_ext_vec2nek_std')
                call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
 
             class default
@@ -261,6 +272,7 @@
             select type (vec)
             type is (nek_ext_dvector)
 
+               call require_init(allocated(vec%vx), 'abstract_ext_vec2nek_prt')
                call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
 
             class default
@@ -273,15 +285,16 @@
             select type (vec)
             type is (nek_ext_dvector)
 
-               period = vec%T
+               period = get_period(vec)
 
             class default
                call type_error('vec','nek_ext_dvector','IN',this_module,'get_period_abs')
             end select
          end function get_period_abs
       
-         pure real(dp) function get_period(vec) result(period)
+         real(dp) function get_period(vec) result(period)
             class(nek_ext_dvector), intent(in) :: vec
+            call require_init(allocated(vec%vx), 'get_period')
             period = vec%T
          end function get_period
       
@@ -315,6 +328,7 @@
             type(nek_dvector), intent(in) :: vec
             character(len=3), intent(in) :: prefix
 
+            call require_init(allocated(vec%vx), 'outpost_dnek_vector')
             call outpost(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, prefix)
 
          end subroutine outpost_dnek_vector
@@ -331,6 +345,7 @@
          subroutine outpost_ext_dnek_vector(vec, prefix)
             type(nek_ext_dvector), intent(in) :: vec
             character(len=3), intent(in) :: prefix
+            call require_init(allocated(vec%vx), 'outpost_ext_dnek_vector')
             call outpost(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, prefix)
          end subroutine outpost_ext_dnek_vector
       
@@ -349,10 +364,12 @@
             ! internal
             character(len=3) :: p3
             associate(v => vec%re)
+               call require_init(allocated(v%vx), 'outpost_znek_vector')
                p3 = prefix(1:2)//"r"
                call outpost(v%vx, v%vy, v%vz, v%pr, v%theta, p3)
             end associate
             associate(v => vec%im)
+               call require_init(allocated(v%vx), 'outpost_znek_vector')
                p3 = prefix(1:2)//"i"
                call outpost(v%vx, v%vy, v%vz, v%pr, v%theta, p3)
             end associate
@@ -375,10 +392,12 @@
             select type (vec)
             type is (nek_dvector)
 
+               call require_init(allocated(vec%vx), this_procedure)
                call outpost(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, prefix)
-
+               
             type is (nek_ext_dvector)
-
+               
+               call require_init(allocated(vec%vx), this_procedure)
                call outpost(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, prefix)
                
             class default
@@ -406,10 +425,12 @@
             select type (vec)
             type is (nek_zvector)
                associate(v => vec%re)
+                  call require_init(allocated(v%vx), this_procedure)
                   p3 = prefix(1:2)//"r"
                   call outpost(v%vx, v%vy, v%vz, v%pr, v%theta, p3)
                end associate
                associate(v => vec%im)
+                  call require_init(allocated(v%vx), this_procedure)
                   p3 = prefix(1:2)//"i"
                   call outpost(v%vx, v%vy, v%vz, v%pr, v%theta, p3)
                end associate
@@ -428,5 +449,14 @@
                call abs_outpost_znek_vector(vec(i), prefix)
             end do
          end subroutine abs_outpost_znek_basis
+
+         subroutine require_init(ready, procedure)
+      ! Clean stop when a vector is used before init()/init_like().
+            logical, intent(in) :: ready
+            character(len=*), intent(in) :: procedure
+            character(len=128) :: msg
+            msg = 'vec is not initialised: call init() or init_like(mold) first.'
+            if (.not. ready) call nek_stop_error(msg, this_module, procedure)
+         end subroutine require_init
 
       end module neklab_utils

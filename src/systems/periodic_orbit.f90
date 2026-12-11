@@ -74,7 +74,6 @@
          character(len=*), parameter :: this_procedure = 'nonlinear_map_UPO'
          character(len=128) :: msg
          real(dp) :: ptol, vtol
-         type(nek_ext_dvector) :: du
          logical :: store_bf
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
          select type (vec_in)
@@ -135,9 +134,7 @@
 
       ! Phase condition: F_T = < f(x_ref), u - u_ref >
                if (.not. has_phase_ref) call set_phase_reference(vec_in)
-               du = vec_in
-               call du%sub(xref_phase)
-               vec_out%T = du%dot(fref_phase)
+               vec_out%T = vec_in%dot(fref_phase) - xref_phase%dot(fref_phase)
 
             class default
                call type_error('self%jacobian','nek_upo_jacobian','IN',this_module,this_procedure)
@@ -162,7 +159,7 @@
             integer :: nrst
             logical :: fourier
             character(len=128) :: msg
-            type(nek_ext_dvector) :: fT
+            type(nek_ext_dvector), allocatable :: fT
             if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
             select type (vec_in)
             type is (nek_ext_dvector)
@@ -222,6 +219,7 @@
 
       ! f(X(T)): stored with the modes, or one step from the end of the
       ! coupled run (vx, vy, vz hold X(T) here).
+               allocate(fT); call fT%init()
                if (fourier) then
                   fT = self%bf%fdot_end
                else
@@ -243,6 +241,9 @@
                param(22) = atol
                param(21) = atol * self%opts%p2v_factor
 
+      ! memory management
+               call fT%free(); deallocate(fT)
+
                class default
                   call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
                end select
@@ -256,7 +257,7 @@
             real(dp) :: atol, vtol, ptol
             integer :: nrst
             logical :: fourier
-            type(nek_ext_dvector) :: fT
+            type(nek_ext_dvector), allocatable :: fT
             character(len=128) :: msg
             if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
             select type (vec_in)
@@ -317,6 +318,7 @@
 
       ! f(X(T)): stored with the modes, or one step from the end of the
       ! coupled run (vx, vy, vz hold X(T) here).
+               allocate(fT); call fT%init()
                if (fourier) then
                   fT = self%bf%fdot_end
                else
@@ -337,6 +339,9 @@
       ! Reset tolerances
                param(22) = atol
                param(21) = atol * self%opts%p2v_factor
+
+      ! memory management
+               call fT%free(); deallocate(fT)
 
                class default
                   call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)

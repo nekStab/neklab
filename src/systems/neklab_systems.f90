@@ -298,8 +298,9 @@
          subroutine compute_fdot(vec)
             class(nek_ext_dvector), intent(inout) :: vec
       ! internal
-            type(nek_ext_dvector) :: vec_in
+            type(nek_ext_dvector), allocatable :: vec_in
       ! copy initial condition
+            allocate(vec_in); call vec_in%init()
             call nek2vec(vec_in, vx, vy, vz, pr, t)
       ! Integrate the nonlinear equations forward in time.
             time = 0.0_dp
@@ -313,8 +314,9 @@
       !    f'(X(t0)) ~ ( f(X(t0+dt)) - f(X(t0)) ) / dt
       !
             call vec%sub(vec_in)
-            call vec%scal(1.0/dt)
+            call vec%scal(1.0_dp/dt)
             vec%T = 0.0_dp ! ensure that the period shift vec_out%T is zero
+            call vec_in%free(); deallocate(vec_in)
             return
          end subroutine compute_fdot
 

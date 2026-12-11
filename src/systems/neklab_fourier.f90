@@ -122,6 +122,9 @@
             self%ra = 0.0_dp; self%rb = 0.0_dp; self%qa = 0.0_dp; self%qb = 0.0_dp
             self%energy = 0.0_dp
 
+            call self%x_tag%init()
+            call self%fdot_end%init()
+
             write(msg,'(A,I0,A,I0,A,I0,A,ES10.3)') 'Sampling the base flow: kmax = ',
      &         self%kmax, ', ', self%nsteps/self%stride, ' samples (stride ',
      &         self%stride, '), tol = ', self%tol
@@ -350,17 +353,19 @@
       !! True if the modes were built from the state X (same field and period).
             class(nek_fourier_baseflow), intent(in) :: self
             class(abstract_vector_rdp), intent(in) :: X
-            type(nek_ext_dvector) :: dx
+            type(nek_ext_dvector), allocatable :: dx
             real(dp) :: ref
             ok = .false.
             if (.not. self%is_ready) return
             select type (X)
             type is (nek_ext_dvector)
                if (abs(X%T - self%period) > 1.0e-12_dp*self%period) return
-               dx = X
+               allocate(dx); call dx%init()
+               call dx%axpby(1.0_dp, X, 0.0_dp)      ! dx = X
                call dx%sub(self%x_tag)
                ref = max(1.0_dp, self%x_tag%norm())
                ok = dx%norm() <= 1.0e-12_dp*ref
+               call dx%free(); deallocate(dx)
             class default
                ok = .false.
             end select
@@ -444,6 +449,8 @@
             if (allocated(self%qa))     deallocate(self%qa)
             if (allocated(self%qb))     deallocate(self%qb)
             if (allocated(self%energy)) deallocate(self%energy)
+            call self%x_tag%free()
+            call self%fdot_end%free()
             self%nk = -1
             self%nsamp = 0
             self%is_ready = .false.
