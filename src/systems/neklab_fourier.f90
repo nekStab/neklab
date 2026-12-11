@@ -218,12 +218,9 @@
       ! Jumps: r = u(T) - u(0), d = u'(T) - u'(0) (2nd-order one-sided differences)
       !    u'(0) ~ (-3 u(0) + 4 u(dt) - u(2dt))/(2dt)
       !    u'(T) ~ ( 3 u(T) - 4 u(T-dt) + u(T-2dt))/(2dt)
-            self%drift(1:n,1) = xT%vx(1:n) - x0%vx(1:n)
-            self%drift(1:n,2) = xT%vy(1:n) - x0%vy(1:n)
-            if (self%ncomp == 3) self%drift(1:n,3) = xT%vz(1:n) - x0%vz(1:n)
-            call slope_jump(1, x0%vx, xT%vx)
-            call slope_jump(2, x0%vy, xT%vy)
-            if (self%ncomp == 3) call slope_jump(3, x0%vz, xT%vz)
+            call jumps(1, x0%vx, xT%vx)
+            call jumps(2, x0%vy, xT%vy)
+            if (self%ncomp == 3) call jumps(3, x0%vz, xT%vz)
             if (self%nsteps < 4) self%slope = 0.0_dp
             deallocate(self%u1, self%u2, self%um1, self%um2)
 
@@ -307,13 +304,16 @@
             self%x_tag    = x0
             self%is_ready = .true.
          contains
-            subroutine slope_jump(i, f0, fT)
+            subroutine jumps(i, f0, fT)
+            ! f0, fT: one velocity component at t = 0 and t = T (explicit shape:
+            ! the rank-4 field is passed by sequence association).
                integer,  intent(in) :: i
-               real(dp), intent(in) :: f0(:), fT(:)
+               real(dp), intent(in) :: f0(lv), fT(lv)
+               self%drift(1:n,i) = fT(1:n) - f0(1:n)
                self%slope(1:n,i) = ( 3.0_dp*fT(1:n) - 4.0_dp*self%um1(1:n,i) + self%um2(1:n,i)
      &                             + 3.0_dp*f0(1:n) - 4.0_dp*self%u1(1:n,i)  + self%u2(1:n,i) )
      &                             /(2.0_dp*self%dt)
-            end subroutine slope_jump
+            end subroutine jumps
          end subroutine fbf_finalize
 
       !---------------------------------------------------------------------
