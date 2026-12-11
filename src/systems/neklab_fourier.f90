@@ -393,7 +393,7 @@
             allocate(wx(lv), wy(lv), wz(lv), wp(lp), wt(lt*ldimt))
             wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
 
-            call nek_log_messag('Outposting Fourier base flow fields.', this_module, this_procedure)
+            call nek_log_message('Outposting Fourier base flow fields.', this_module, this_procedure)
             call put(self%a(:,:,0), pfc)
             do k = 1, self%nk
                call put(self%a(:,:,k), pfc)
