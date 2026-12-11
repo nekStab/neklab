@@ -350,7 +350,7 @@
          module procedure jac_compute_rst
             ! internal
             character(len=*), parameter :: this_procedure = 'jac_compute_rst'
-            type(nek_ext_dvector) :: vec_rst
+            type(nek_ext_dvector), allocatable :: vec_rst
             type(nek_dvector), allocatable :: bf
             character(len=128) :: msg
             integer :: irst, itmp
@@ -358,6 +358,8 @@
             logical :: fourier
             select type(vec_out)
             type is (nek_ext_dvector)
+               ! nothing to do without restart storage or for a first-order scheme
+               if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
                ! With the Fourier base flow, keep the same mode (direct/adjoint)
@@ -377,7 +379,8 @@
      &                                     silent         = .true.)
                end if
                nsteps = itmp
-               allocate(bf)
+               allocate(bf, vec_rst); 
+               call bf%init(); call vec_rst%init()
                call nek2vec(bf, vx, vy, vz, pr, t)
                do istep = nsteps + 1, nsteps + nrst
                   if (fourier) call self%bf%reconstruct(bf_time(self%bf, istep), vx, vy, vz)
@@ -387,7 +390,8 @@
                   call vec_out%save_rst(vec_rst, irst)
                end do
                call vec2nek(vx, vy, vz, pr, t, bf)
-               deallocate(bf)
+               call vec_rst%free(); call bf%free()
+               deallocate(bf, vec_rst)
                ! Reset iteration count and time
                istep = itmp
                time  = rtmp
@@ -408,13 +412,15 @@
 
          module procedure jac_get_rst
             character(len=*), parameter :: this_procedure = 'jac_get_rst'
-            type(nek_ext_dvector) :: vec_rst
+            type(nek_ext_dvector), allocatable :: vec_rst
             character(len=128) :: msg
             select type(vec_in)
             type is (nek_ext_dvector)
                if (vec_in%has_rst_fields()) then
+                  allocate(vec_rst); call vec_rst%init()
                   call vec_in%get_rst(vec_rst, istep)
                   call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+                  call vec_rst%free(); deallocate(vec_rst)
                end if
             class default
                call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)
