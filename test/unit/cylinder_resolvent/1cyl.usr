@@ -62,6 +62,8 @@ c     ---- what this run uses, in the log
       call nek_end()
 
       allocate(bf, zvec)
+      call bf%init(use_rst=.true.)
+      call zvec%init(use_rst=.true.)
 
       ! ---- base flow
       call load_fld(trim(base_flow))
@@ -95,6 +97,9 @@ c     ---- what this run uses, in the log
      &                      stop_on_failure  = .false.,
      &                      max_errors       = maxerr)
       call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol_res, adj_tol)
+
+      call bf%free(); call zvec%free()
+      deallocate(bf, zvec)
 
       call tests_completed()
       end

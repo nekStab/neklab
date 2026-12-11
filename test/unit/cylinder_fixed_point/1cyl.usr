@@ -65,6 +65,9 @@ c     ---- what this run uses, in the log
       call log_setting('taylor_min_order', taylor_min_order)
 
       allocate(dvec, zvec, bf)
+      call dvec%init(use_rst=.true.)
+      call zvec%init(use_rst=.true.)
+      call bf%init(use_rst=.true.)
 
       ! ---- base flow
       call load_fld(trim(base_flow))
@@ -133,6 +136,9 @@ c     ---- what this run uses, in the log
      &                      stop_on_failure  = .false.,
      &                      max_errors       = maxerr)
       call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      call bf%free(); call dvec%free(); call zvec%free()
+      deallocate(bf, dvec, zvec)
 
       call tests_completed()
       end

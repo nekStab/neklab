@@ -39,6 +39,13 @@ c     -------------------------------------------------------------------
          call log_setting('load_x0', load_x0)
 
          allocate(bf, x0, amp, amp_ref, eigvecs(nev))
+         call bf%init(use_rst=.true.)
+         call x0%init(use_rst=.true.)
+         call amp%init(use_rst=.true.)
+         call amp_ref%init(use_rst=.true.)
+         do i = 1, nev
+            call eigvecs(i)%init(use_rst=.true.)
+         end do
          
          ! Load baseflow
          call load_fld('BF.fld U P T')
@@ -117,6 +124,9 @@ c     -------------------------------------------------------------------
             end if
          end do
 
+         call bf%free(); call x0%free(); call amp%free(); call amp_ref%free()
+         call free_basis(eigvecs)
+         deallocate(bf, x0, amp, amp_ref, eigvecs)
          call tests_completed()
       end if
 

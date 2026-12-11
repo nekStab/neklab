@@ -35,6 +35,8 @@ c     -------------------------------------------------------------------
          call log_setting('noise_level', noise_level)
 
          allocate(bf, eps)
+         call bf%init(use_rst=.true.)
+         call eps%init(use_rst=.true.)
 
          if (if_load_BF) then
             ! Load the starting point from file
@@ -82,6 +84,8 @@ c     -------------------------------------------------------------------
             call report('bf_error', bf%norm()/refnorm)
          end if
 
+         call bf%free(); call eps%free()
+         deallocate(bf, eps)
          call tests_completed()
       end if
 

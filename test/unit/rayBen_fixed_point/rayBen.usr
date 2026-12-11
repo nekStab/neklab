@@ -67,6 +67,8 @@ c     ---- what this run uses, in the log
       call log_setting('taylor_min_order', taylor_min_order)
 
       allocate(dvec, bf)
+      call bf%init(use_rst=.true.)
+      call dvec%init(use_rst=.true.)
 
       ! ---- base flow (analytical conduction state)
       call rzero(vx, lv)
@@ -139,6 +141,9 @@ c     ---- what this run uses, in the log
      &                      stop_on_failure  = .false.,
      &                      max_errors       = maxerr)
       call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      call bf%free(); call dvec%free()
+      deallocate(bf, dvec)
 
       call tests_completed()
       end
