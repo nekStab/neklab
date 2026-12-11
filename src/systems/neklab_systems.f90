@@ -220,6 +220,9 @@
             type(nek_system_settings), private :: opts
             type(nek_fourier_baseflow) :: bf
             !! Fourier modes of the trajectory of the last residual evaluation (BF_FOURIER)
+            type(nek_ext_dvector), private :: xref_phase, fref_phase
+            !! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
+            logical, private :: has_phase_ref = .false.
          contains
             private
             procedure, pass(self), public :: matvec => jac_direct_map

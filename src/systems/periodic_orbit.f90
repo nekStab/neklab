@@ -1,8 +1,5 @@
       submodule(neklab_systems) periodic_orbit
          implicit none
-         ! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
-         type(nek_ext_dvector) :: xref_phase, fref_phase
-         logical :: has_phase_ref = .false.
       contains
          module procedure init_nek_upo_system
          character(len=*), parameter :: this_procedure = 'init_nek_upo_system'
@@ -39,15 +36,15 @@
 
             opts%is_set = .true.
          end associate
-         has_phase_ref = .false.
-         call nek_log_message("Phase reference cleared (set at next call of eval)", this_module, this_procedure)
-      ! Fourier modes of an earlier system are not valid any more
+         ! Phase reference and Fourier modes of an earlier system are not valid any more
          if (allocated(self%jacobian)) then
             select type (jac => self%jacobian)
             type is (nek_upo_jacobian)
+               call clear_phase_reference(jac)
                call jac%bf%clear()
             end select
          end if
+         call nek_log_message("Phase reference cleared (set at next call of eval)", this_module, this_procedure)
          end procedure
 
          module procedure sync_nek_upo_jacobian
@@ -133,8 +130,8 @@
                call vec_out%sub(vec_in)
 
       ! Phase condition: F_T = < f(x_ref), u - u_ref >
-               if (.not. has_phase_ref) call set_phase_reference(vec_in)
-               vec_out%T = vec_in%dot(fref_phase) - xref_phase%dot(fref_phase)
+               if (.not. jac%has_phase_ref) call set_phase_reference(jac, vec_in)
+               vec_out%T = vec_in%dot(jac%fref_phase) - jac%xref_phase%dot(jac%fref_phase)
 
             class default
                call type_error('self%jacobian','nek_upo_jacobian','IN',this_module,this_procedure)
@@ -227,15 +224,15 @@
                end if
 
       ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. has_phase_ref) then
+               if (.not. self%has_phase_ref) then
                   if (fourier) call nek_stop_error('Phase reference not set.',
      &               this_module, this_procedure)
-                  call set_phase_reference(self%X)
+                  call set_phase_reference(self, self%X)
                end if
 
       ! Border
                call vec_out%axpby(vec_in%T, fT, 1.0_dp)
-               vec_out%T = vec_in%dot(fref_phase)
+               vec_out%T = vec_in%dot(self%fref_phase)
 
       ! Reset tolerances
                param(22) = atol
@@ -326,15 +323,14 @@
                end if
 
       ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. has_phase_ref) then
+               if (.not. self%has_phase_ref) then
                   if (fourier) call nek_stop_error('Phase reference not set.',
      &               this_module, this_procedure)
-                  call set_phase_reference(self%X)
+                  call set_phase_reference(self, self%X)
                end if
 
       ! Border
-               call vec_out%axpby(vec_in%T, fref_phase, 1.0_dp)
-               vec_out%T = vec_in%dot(fT)
+               call vec_out%axpby(vec_in%T, self%fref_phase, 1.0_dp)
 
       ! Reset tolerances
                param(22) = atol
@@ -478,20 +474,30 @@
             end if
          end function bf_time
 
-         subroutine set_phase_reference(x)
-         ! Store x_ref and f(x_ref) for the phase condition.
+         subroutine set_phase_reference(jac, x)
+         ! Store x_ref and f(x_ref) in the Jacobian for the phase condition.
          ! Overwrites vx, vy, vz, pr, t (compute_fdot advances one step).
+            class(nek_upo_jacobian), intent(inout) :: jac
             class(abstract_vector_rdp), intent(in) :: x
             character(len=*), parameter :: this_procedure = 'set_phase_reference'
             select type (x)
             type is (nek_ext_dvector)
-               xref_phase = x
+               call jac%xref_phase%init()
+               call jac%xref_phase%axpby(1.0_dp, x, 0.0_dp)   ! x_ref = x
+               call jac%fref_phase%init()
                call abs_ext_vec2nek(vx, vy, vz, pr, t, x)
-               call compute_fdot(fref_phase)          ! sets fref_phase%T = 0
-               has_phase_ref = .true.
+               call compute_fdot(jac%fref_phase)              ! sets fref_phase%T = 0
+               jac%has_phase_ref = .true.
                call nek_log_message("Phase reference set", this_module, this_procedure)
             class default
                call type_error('x','nek_ext_dvector','IN',this_module, this_procedure)
             end select
          end subroutine set_phase_reference
+
+         subroutine clear_phase_reference(jac)
+            class(nek_upo_jacobian), intent(inout) :: jac
+            call jac%xref_phase%free()
+            call jac%fref_phase%free()
+            jac%has_phase_ref = .false.
+         end subroutine clear_phase_reference
       end submodule
