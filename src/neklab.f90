@@ -98,6 +98,11 @@
          public :: nek_init_basis, nek_free_basis
          public :: outpost_nek
 
+      ! Workspace sizes (number of vectors for the optional work= arguments).
+         public :: eigs_work_size, eighs_work_size, svds_work_size
+         public :: gmres_work_size, fgmres_work_size, cg_work_size
+         public :: newton_work_size
+
       ! Logging
          public :: logger_setup, logger_add_unit, logger_remove_unit, get_log_level
          public :: nek_log_message, nek_log_information, nek_log_warning, nek_log_message
