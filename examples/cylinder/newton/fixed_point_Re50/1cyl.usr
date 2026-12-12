@@ -8,13 +8,13 @@ c-----------------------------------------------------------------------
       type(nek_system), allocatable :: sys
       ! State vectors
       type(nek_dvector), allocatable :: bf
-      ! Tolerance for the Newton solver
+      ! Parameters for the Newton solver
+      integer, parameter :: tol_mode = 2
       real(dp) :: tol
       
       if (istep.eq.0) then
          ! Load initial guess
-         allocate(bf)
-         call bf%init()
+         allocate(bf); call bf%init()
          call load_fld('BF.fld')
          call nek2vec(bf, vx, vy, vz, pr, t)
          
@@ -25,15 +25,18 @@ c-----------------------------------------------------------------------
          call sys%init(cfl_limit = 0.5_dp)
 			
          ! Set Newton tolerance
-         tol = 1.0e-6_dp
+         tol = 1e-8_dp
          
          ! Compute fixed point
-         call newton_fixed_point_iteration(sys, bf, tol, tol_mode = 2)
+         allocate(work(newton_work_size(gmres_work_size())))
+         call newton_fixed_point_iteration(sys, bf, tol, tol_mode=tol_mode, work=work)
 
-         !Outpost solution
+         ! Outpost solution
          call outpost_nek(bf, "BF_")
 
-         call bf%free; deallocate(bf)
+         ! Free memory
+         call nek_free_basis(work); deallocate(work)
+         call bf%free(); deallocate(bf)
          call nek_end()
       end if
 
