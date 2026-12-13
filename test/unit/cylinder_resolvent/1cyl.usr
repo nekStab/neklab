@@ -25,6 +25,7 @@ c     ---- Settings -----------------------------------------------------
       logical  :: test_zero_map    = .true.     ! test zero invariant map
       logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
+      logical  :: use_rst          = .false.    ! allocate storage for lagged data
       real(dp) :: omega            = 8.0_dp*atan(1.0_dp)/0.1_dp ! frequency
       real(dp) :: cfl_limit        = 0.4_dp
       real(dp) :: ptol             = 1.0e-08_dp ! pressure tolerance
@@ -62,8 +63,8 @@ c     ---- what this run uses, in the log
       call nek_end()
 
       allocate(bf, zvec)
-      call bf%init(use_rst=.true.)
-      call zvec%init(use_rst=.true.)
+      call bf%init(use_rst=use_rst)
+      call zvec%init(use_rst=use_rst)
 
       ! ---- base flow
       call load_fld(trim(base_flow))
@@ -183,10 +184,9 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
-      use LightKrylov_Logger
+      use neklab
       include 'SIZE'
       include 'TOTAL'
-      integer iel,ifc
 
       call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
 
