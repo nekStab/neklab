@@ -66,7 +66,7 @@
                call setup_linear_solver(transpose    = .false.,
      &                                  silent       = .true.,
      &                                  endtime      = self%tau,
-     &                                  recompute_dt = .true.,
+     &                                  recompute_dt = self%opts%recompute_dt,
      &                                  cfl_limit    = self%opts%cfl_limit)
 
       ! Set initial condition for the linearized solver.
@@ -114,7 +114,7 @@
                call setup_linear_solver(transpose    = .true., 
      &                                  silent       = .true.,  
      &                                  endtime      = self%tau,  
-     &                                  recompute_dt = .true.,  
+     &                                  recompute_dt = self%opts%recompute_dt,  
      &                                  cfl_limit    = self%opts%cfl_limit)
 
       ! Set initial condition for the linearized solver.
@@ -156,11 +156,13 @@
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
-               call nek_log_information(msg, this_module, this_procedure)
+               call nek_log_debug(msg, this_module, this_procedure)
                ! We don't need to reset the end time but we do it to get a clean logfile
                itmp = nsteps
                rtmp = time
-               call setup_linear_solver(endtime = time + nrst*dt, silent = .true.)
+               call setup_linear_solver(endtime      = time + nrst*dt,
+     &                                  recompute_dt = .false.,
+     &                                  silent       = .true.)
                nsteps = itmp
                allocate(vec_rst); call vec_rst%init()
                do istep = nsteps + 1, nsteps + nrst
@@ -172,7 +174,9 @@
                ! Reset iteration count and time
                istep = itmp
                time  = rtmp
-               call setup_linear_solver(endtime = time, silent = .true.)
+               call setup_linear_solver(endtime      = time,
+     &                                  recompute_dt = .false.,
+     &                                  silent       = .true.)
             class default
                call type_error('vec_out','nek_dvector','OUT',this_module, this_procedure)
             end select

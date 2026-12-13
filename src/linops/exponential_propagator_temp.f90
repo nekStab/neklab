@@ -63,12 +63,12 @@
                call vec2nek(vx, vy, vz, pr, t, self%baseflow)
       
       ! Set nek configuration (after the v[xzy] and v[xyz]p fields are updated)
-               call setup_linear_solver(transpose    = .false.,
+               call setup_linear_solver(transpose         = .false.,
      &                                  solve_temperature = .true.,
-     &                                  silent       = .true.,
-     &                                  endtime      = self%tau,
-     &                                  recompute_dt = .false.,
-     &                                  cfl_limit    = self%opts%cfl_limit)
+     &                                  silent            = .true.,
+     &                                  endtime           = self%tau,
+     &                                  recompute_dt      = self%opts%recompute_dt,
+     &                                  cfl_limit         = self%opts%cfl_limit)
 
       ! Set initial condition for the linearized solver.
                call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
@@ -112,12 +112,12 @@
                call vec2nek(vx, vy, vz, pr, t, self%baseflow)
       
       ! Set nek configuration (after the v[xzy] and v[xyz]p fields are updated)
-               call setup_linear_solver(transpose    = .true.,
+               call setup_linear_solver(transpose         = .true.,
      &                                  solve_temperature = .true.,
-     &                                  silent       = .true.,
-     &                                  endtime      = self%tau,
-     &                                  recompute_dt = .false.,
-     &                                  cfl_limit    = self%opts%cfl_limit)
+     &                                  silent            = .true.,
+     &                                  endtime           = self%tau,
+     &                                  recompute_dt      = self%opts%recompute_dt,
+     &                                  cfl_limit         = self%opts%cfl_limit)
 
       ! Set initial condition for the linearized solver.
                call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
@@ -158,13 +158,14 @@
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
-               call nek_log_information(msg, this_module, this_procedure)
+               call nek_log_debug(msg, this_module, this_procedure)
                ! We don't need to reset the end time but we do it to get a clean logfile
                itmp = nsteps
                rtmp = time
-               call setup_linear_solver(endtime = time + nrst*dt,
+               call setup_linear_solver(endtime           = time + nrst*dt,
+     &                                  recompute_dt      = .false.,
      &                                  solve_temperature = .true.,
-     &                                  silent = .true.)
+     &                                  silent            = .true.)
                nsteps = itmp
                allocate(vec_rst); call vec_rst%init()
                do istep = nsteps + 1, nsteps + nrst
@@ -176,9 +177,10 @@
                ! Reset iteration count and time
                istep = itmp
                time  = rtmp
-               call setup_linear_solver(endtime = time,  
+               call setup_linear_solver(endtime           = time,  
+     &                                  recompute_dt      = .false.,
      &                                  solve_temperature = .true.,
-     &                                  silent = .true.)
+     &                                  silent            = .true.)
             class default
                call type_error('vec_out','nek_dvector','OUT',this_module, this_procedure)
             end select
