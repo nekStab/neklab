@@ -1,9 +1,7 @@
       module neklab
          use LightKrylov
          use LightKrylov_Logger, only: logger_setup, logger_add_unit, 
-     &                                 logger_remove_unit, get_log_level,
-     &                                 lk_none_level, lk_all_level, 
-     &                                 lk_error_level, lk_warning_level, lk_debug_level, lk_information_level
+     &                                 logger_remove_unit, get_log_level
       !! --> Abstract Krylov methods.
          use neklab_vectors
       !! --> Definition of the abstract vectors in the Nek framework.

@@ -55,7 +55,7 @@ class CylinderPeriodicOrbit(CylinderUnitTest):
       *linop("nek_upo_system%jacobian.axioms", adjoint=False),
    ]
 
-class CylinderRestart(CylinderUnitTest):
+class CylinderRestartStorage(CylinderUnitTest):
    """Restart fields of the time integrators, on exptA.
 
    n matvecs over T/n against one integration over T, at the same dt, for
