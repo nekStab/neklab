@@ -30,6 +30,7 @@ c     ---- Settings -----------------------------------------------------
       integer  :: kdim = 128
       integer  :: nev  = 2          ! full: 4
       logical  :: load_x0 = .true.  ! full: .false.
+      logical  :: use_rst = .false. ! allocate storage for lagged data
 c     -------------------------------------------------------------------
 
       if (istep.eq.0) then
@@ -39,11 +40,9 @@ c     -------------------------------------------------------------------
          call log_setting('load_x0', load_x0)
 
          allocate(bf, x0, amp, amp_ref, eigvecs(nev))
-         call bf%init(use_rst=.true.)
-         call x0%init(use_rst=.true.)
-         call amp%init(use_rst=.true.)
-         call amp_ref%init(use_rst=.true.)
-         call nek_init_basis(eigvecs, use_rst=.true.)
+         call bf%init();  call x0%init()
+         call amp%init(); call amp_ref%init()
+         call nek_init_basis(eigvecs, use_rst=use_rst)
          
          ! Load baseflow
          call load_fld('BF.fld U P T')
@@ -210,7 +209,7 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
-      use LightKrylov_Logger
+      use neklab
       include 'SIZE'
       include 'TOTAL'
 
