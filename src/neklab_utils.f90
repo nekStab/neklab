@@ -98,11 +98,11 @@
          subroutine nek2vec_prt(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
             type(nek_dvector), intent(inout) :: vec
-            real(kind=dp), dimension(lv, lpert), intent(in) :: vx_
-            real(kind=dp), dimension(lv, lpert), intent(in) :: vy_
-            real(kind=dp), dimension(lv, lpert), intent(in) :: vz_
-            real(kind=dp), dimension(lp, lpert), intent(in) :: pr_
-            real(kind=dp), dimension(lx1*ly1*lz1*lelt, ldimt, lpert), intent(in) :: t_
+            real(dp), dimension(lv, lpert), intent(in) :: vx_
+            real(dp), dimension(lv, lpert), intent(in) :: vy_
+            real(dp), dimension(lv, lpert), intent(in) :: vz_
+            real(dp), dimension(lp, lpert), intent(in) :: pr_
+            real(dp), dimension(lx1*ly1*lz1*lelt, ldimt, lpert), intent(in) :: t_
 
             call require_init(allocated(vec%vx), 'nek2vec_prt')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
@@ -114,11 +114,11 @@
          subroutine nek2vec_std(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
             type(nek_dvector), intent(inout) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
 
             call require_init(allocated(vec%vx), 'nek2vec_std')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
@@ -130,11 +130,11 @@
          subroutine vec2nek_std(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             type(nek_dvector), intent(in) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
       
             call require_init(allocated(vec%vx), 'vec2nek_std')
             call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
@@ -144,11 +144,11 @@
          subroutine vec2nek_prt(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             type(nek_dvector), intent(in) :: vec
-            real(kind=dp), dimension(lv, 1), intent(out) :: vx_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vy_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vz_
-            real(kind=dp), dimension(lp, 1), intent(out) :: pr_
-            real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
+            real(dp), dimension(lv, 1), intent(out) :: vx_
+            real(dp), dimension(lv, 1), intent(out) :: vy_
+            real(dp), dimension(lv, 1), intent(out) :: vz_
+            real(dp), dimension(lp, 1), intent(out) :: pr_
+            real(dp), dimension(lt, ldimt, 1), intent(out) :: t_
       
             call require_init(allocated(vec%vx), 'vec2nek_prt')
             call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
@@ -158,11 +158,11 @@
          subroutine abstract_vec2nek_std(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             class(abstract_vector_rdp), intent(in) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
             select type (vec)
             type is (nek_dvector)
 
@@ -177,11 +177,11 @@
          subroutine abstract_vec2nek_prt(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             class(abstract_vector_rdp), intent(in) :: vec
-            real(kind=dp), dimension(lv, 1), intent(out) :: vx_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vy_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vz_
-            real(kind=dp), dimension(lp, 1), intent(out) :: pr_
-            real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
+            real(dp), dimension(lv, 1), intent(out) :: vx_
+            real(dp), dimension(lv, 1), intent(out) :: vy_
+            real(dp), dimension(lv, 1), intent(out) :: vz_
+            real(dp), dimension(lp, 1), intent(out) :: pr_
+            real(dp), dimension(lt, ldimt, 1), intent(out) :: t_
             select type (vec)
             type is (nek_dvector)
 
@@ -198,11 +198,11 @@
          subroutine nek2ext_vec_prt(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
             type(nek_ext_dvector), intent(inout) :: vec
-            real(kind=dp), dimension(lv, 1), intent(in) :: vx_
-            real(kind=dp), dimension(lv, 1), intent(in) :: vy_
-            real(kind=dp), dimension(lv, 1), intent(in) :: vz_
-            real(kind=dp), dimension(lp, 1), intent(in) :: pr_
-            real(kind=dp), dimension(lt, ldimt, 1), intent(in) :: t_
+            real(dp), dimension(lv, 1), intent(in) :: vx_
+            real(dp), dimension(lv, 1), intent(in) :: vy_
+            real(dp), dimension(lv, 1), intent(in) :: vz_
+            real(dp), dimension(lp, 1), intent(in) :: pr_
+            real(dp), dimension(lt, ldimt, 1), intent(in) :: t_
       
             call require_init(allocated(vec%vx), 'nek2ext_vec_prt')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1))
@@ -214,11 +214,11 @@
          subroutine nek2ext_vec_std(vec, vx_, vy_, vz_, pr_, t_)
             include "SIZE"
             type(nek_ext_dvector), intent(inout) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(in) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(in) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(in) :: t_
       
             call require_init(allocated(vec%vx), 'nek2ext_vec_std')
             call nopcopy(vec%vx, vec%vy, vec%vz, vec%pr, vec%theta, vx_, vy_, vz_, pr_, t_)
@@ -230,11 +230,11 @@
          subroutine ext_vec2nek_std(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             type(nek_ext_dvector), intent(in) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
       
             call require_init(allocated(vec%vx), 'ext_vec2nek_std')
             call nopcopy(vx_, vy_, vz_, pr_, t_, vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
@@ -244,11 +244,11 @@
          subroutine ext_vec2nek_prt(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             type(nek_ext_dvector), intent(in) :: vec
-            real(kind=dp), dimension(lv, 1), intent(out) :: vx_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vy_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vz_
-            real(kind=dp), dimension(lp, 1), intent(out) :: pr_
-            real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
+            real(dp), dimension(lv, 1), intent(out) :: vx_
+            real(dp), dimension(lv, 1), intent(out) :: vy_
+            real(dp), dimension(lv, 1), intent(out) :: vz_
+            real(dp), dimension(lp, 1), intent(out) :: pr_
+            real(dp), dimension(lt, ldimt, 1), intent(out) :: t_
       
             call require_init(allocated(vec%vx), 'ext_vec2nek_prt')
             call nopcopy(vx_(:, 1), vy_(:, 1), vz_(:, 1), pr_(:, 1), t_(:, :, 1), vec%vx, vec%vy, vec%vz, vec%pr, vec%theta)
@@ -258,11 +258,11 @@
          subroutine abstract_ext_vec2nek_std(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             class(abstract_vector_rdp), intent(in) :: vec
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
-            real(kind=dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
-            real(kind=dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vx_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vy_
+            real(dp), dimension(lx1, ly1, lz1, lelv), intent(out) :: vz_
+            real(dp), dimension(lx2, ly2, lz2, lelv), intent(out) :: pr_
+            real(dp), dimension(lx1, ly1, lz1, lelt, ldimt), intent(out) :: t_
             select type (vec)
             type is (nek_ext_dvector)
 
@@ -277,11 +277,11 @@
          subroutine abstract_ext_vec2nek_prt(vx_, vy_, vz_, pr_, t_, vec)
             include "SIZE"
             class(abstract_vector_rdp), intent(in) :: vec
-            real(kind=dp), dimension(lv, 1), intent(out) :: vx_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vy_
-            real(kind=dp), dimension(lv, 1), intent(out) :: vz_
-            real(kind=dp), dimension(lp, 1), intent(out) :: pr_
-            real(kind=dp), dimension(lt, ldimt, 1), intent(out) :: t_
+            real(dp), dimension(lv, 1), intent(out) :: vx_
+            real(dp), dimension(lv, 1), intent(out) :: vy_
+            real(dp), dimension(lv, 1), intent(out) :: vz_
+            real(dp), dimension(lp, 1), intent(out) :: pr_
+            real(dp), dimension(lt, ldimt, 1), intent(out) :: t_
             select type (vec)
             type is (nek_ext_dvector)
 
@@ -316,8 +316,8 @@
             include 'SIZE'
             include 'TOTAL'
             integer :: n, k
-            real(kind=dp), intent(inout) :: a1(1), a2(1), a3(1), a4(1), a5(lx1*ly1*lz1*lelt, 1)
-            real(kind=dp), intent(in) :: b1(1), b2(1), b3(1), b4(1), b5(lx1*ly1*lz1*lelt, 1)
+            real(dp), intent(inout) :: a1(1), a2(1), a3(1), a4(1), a5(lx1*ly1*lz1*lelt, 1)
+            real(dp), intent(in) :: b1(1), b2(1), b3(1), b4(1), b5(lx1*ly1*lz1*lelt, 1)
             n = nx1*ny1*nz1*nelv
 
             call copy(a1, b1, n)

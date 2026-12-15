@@ -55,12 +55,12 @@
       ! Eigenvalue computation related variables.
             character(len=*), parameter :: this_procedure = 'stability_main'
             type(nek_dvector), allocatable :: eigvecs(:)
-            complex(kind=dp), allocatable :: eigvals(:)
-            real(kind=dp), allocatable :: residuals(:)
+            complex(dp), allocatable :: eigvals(:)
+            real(dp), allocatable :: residuals(:)
             integer :: info
       
       ! Miscellaneous.
-            real(kind=dp) :: alpha
+            real(dp) :: alpha
             integer :: i
             logical :: adjoint_
             character(len=3) :: file_prefix
@@ -124,7 +124,7 @@
       ! Singular value decomposition.
             character(len=*), parameter :: this_procedure = 'transient_growth_main'
             type(nek_dvector), allocatable :: U(:), V(:)
-            real(kind=dp), allocatable :: S(:), residuals(:)
+            real(dp), allocatable :: S(:), residuals(:)
             integer :: info
       
       ! Miscellaneous.
