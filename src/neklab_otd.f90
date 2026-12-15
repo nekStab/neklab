@@ -2,7 +2,7 @@
       !---------------------------------------
       !-----     LightKrylov Imports     -----
       !---------------------------------------
-         use stdlib_sorting, only: sort
+         use stdlib_sorting, only: sort, sort_index
          use stdlib_linalg, only: eig, eigh
          use stdlib_optval, only: optval
       ! Default real kind.
@@ -11,13 +11,12 @@
          use LightKrylov, only: abstract_linop_rdp, abstract_vector_rdp
          use LightKrylov, only: orthonormalize_basis, zero_basis, rand_basis
          use LightKrylov_Utils, only: abstract_opts
-      ! Logging
-         use LightKrylov_Logger
       ! Extensions of the abstract vector types to nek data format.
          use neklab_vectors
          use neklab_nek_forcing, only: neklab_forcing, set_neklab_forcing
          use neklab_nek_setup, only: nek_stop_error, nek_log_debug, nek_log_message, nek_log_information
-         use neklab_utils, only: nek2vec, vec2nek
+         use neklab_utils, only: nek2vec, vec2nek, nek_init_basis
+         use neklab_logging, only: type_error
          use neklab_nek_setup, only: setup_linear_solver
          use neklab_linops, only: LNS_apply
          implicit none
@@ -79,7 +78,7 @@
       ! Input vector.
             class(abstract_vector_rdp), intent(in) :: vec_in
       ! Output vector.
-            class(abstract_vector_rdp), intent(out) :: vec_out
+            class(abstract_vector_rdp), intent(inout) :: vec_out
             select type (vec_in)
             type is (nek_dvector)
                select type (vec_out)
@@ -101,7 +100,7 @@
       ! Input vector.
             class(abstract_vector_rdp), intent(in) :: vec_in
       ! Output vector.
-            class(abstract_vector_rdp), intent(out) :: vec_out
+            class(abstract_vector_rdp), intent(inout) :: vec_out
             select type (vec_in)
             type is (nek_dvector)
                select type (vec_out)
@@ -131,8 +130,8 @@
             r = self%r
       
       ! allocate variables
-            allocate (self%basis(r), source=self%baseflow)
-            call zero_basis(self%basis)
+            allocate (self%basis(r))
+            call nek_init_basis(self%basis, use_rst=.true.)
       
             loadIC = .false.
             if (opts%n_usrIC < 0) then
@@ -288,7 +287,7 @@
             if (if3d) then
                call mxm(vzp, lv, real(eigvec), r, vzr, r)
             else
-               vzr = 0.0_dp
+               call rzero(vzp, lv)
             end if
       !! project modes (imaginary part)
       !      call mxm(vxp, lv,aimag(eigvec), r, vxi, r)

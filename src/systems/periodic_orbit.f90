@@ -1,8 +1,5 @@
       submodule(neklab_systems) periodic_orbit
          implicit none
-         ! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
-         type(nek_ext_dvector) :: xref_phase, fref_phase
-         logical :: has_phase_ref = .false.
       contains
          module procedure init_nek_upo_system
          character(len=*), parameter :: this_procedure = 'init_nek_upo_system'
@@ -39,15 +36,15 @@
 
             opts%is_set = .true.
          end associate
-         has_phase_ref = .false.
-         call nek_log_message("Phase reference cleared (set at next call of eval)", this_module, this_procedure)
-      ! Fourier modes of an earlier system are not valid any more
+         ! Phase reference and Fourier modes of an earlier system are not valid any more
          if (allocated(self%jacobian)) then
             select type (jac => self%jacobian)
             type is (nek_upo_jacobian)
+               call clear_phase_reference(jac)
                call jac%bf%clear()
             end select
          end if
+         call nek_log_message("Phase reference cleared (set at next call of eval)", this_module, this_procedure)
          end procedure
 
          module procedure sync_nek_upo_jacobian
@@ -74,7 +71,6 @@
          character(len=*), parameter :: this_procedure = 'nonlinear_map_UPO'
          character(len=128) :: msg
          real(dp) :: ptol, vtol
-         type(nek_ext_dvector) :: du
          logical :: store_bf
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
          select type (vec_in)
@@ -134,10 +130,8 @@
                call vec_out%sub(vec_in)
 
       ! Phase condition: F_T = < f(x_ref), u - u_ref >
-               if (.not. has_phase_ref) call set_phase_reference(vec_in)
-               du = vec_in
-               call du%sub(xref_phase)
-               vec_out%T = du%dot(fref_phase)
+               if (.not. jac%has_phase_ref) call set_phase_reference(jac, vec_in)
+               vec_out%T = vec_in%dot(jac%fref_phase) - jac%xref_phase%dot(jac%fref_phase)
 
             class default
                call type_error('self%jacobian','nek_upo_jacobian','IN',this_module,this_procedure)
@@ -162,7 +156,7 @@
             integer :: nrst
             logical :: fourier
             character(len=128) :: msg
-            type(nek_ext_dvector) :: fT
+            type(nek_ext_dvector), allocatable :: fT
             if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
             select type (vec_in)
             type is (nek_ext_dvector)
@@ -222,6 +216,7 @@
 
       ! f(X(T)): stored with the modes, or one step from the end of the
       ! coupled run (vx, vy, vz hold X(T) here).
+               allocate(fT); call fT%init()
                if (fourier) then
                   fT = self%bf%fdot_end
                else
@@ -229,19 +224,22 @@
                end if
 
       ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. has_phase_ref) then
+               if (.not. self%has_phase_ref) then
                   if (fourier) call nek_stop_error('Phase reference not set.',
      &               this_module, this_procedure)
-                  call set_phase_reference(self%X)
+                  call set_phase_reference(self, self%X)
                end if
 
       ! Border
                call vec_out%axpby(vec_in%T, fT, 1.0_dp)
-               vec_out%T = vec_in%dot(fref_phase)
+               vec_out%T = vec_in%dot(self%fref_phase)
 
       ! Reset tolerances
                param(22) = atol
                param(21) = atol * self%opts%p2v_factor
+
+      ! memory management
+               call fT%free(); deallocate(fT)
 
                class default
                   call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
@@ -256,7 +254,7 @@
             real(dp) :: atol, vtol, ptol
             integer :: nrst
             logical :: fourier
-            type(nek_ext_dvector) :: fT
+            type(nek_ext_dvector), allocatable :: fT
             character(len=128) :: msg
             if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
             select type (vec_in)
@@ -317,6 +315,7 @@
 
       ! f(X(T)): stored with the modes, or one step from the end of the
       ! coupled run (vx, vy, vz hold X(T) here).
+               allocate(fT); call fT%init()
                if (fourier) then
                   fT = self%bf%fdot_end
                else
@@ -324,19 +323,21 @@
                end if
 
       ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. has_phase_ref) then
+               if (.not. self%has_phase_ref) then
                   if (fourier) call nek_stop_error('Phase reference not set.',
      &               this_module, this_procedure)
-                  call set_phase_reference(self%X)
+                  call set_phase_reference(self, self%X)
                end if
 
       ! Border
-               call vec_out%axpby(vec_in%T, fref_phase, 1.0_dp)
-               vec_out%T = vec_in%dot(fT)
+               call vec_out%axpby(vec_in%T, self%fref_phase, 1.0_dp)
 
       ! Reset tolerances
                param(22) = atol
                param(21) = atol * self%opts%p2v_factor
+
+      ! memory management
+               call fT%free(); deallocate(fT)
 
                class default
                   call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
@@ -350,7 +351,7 @@
          module procedure jac_compute_rst
             ! internal
             character(len=*), parameter :: this_procedure = 'jac_compute_rst'
-            type(nek_ext_dvector) :: vec_rst
+            type(nek_ext_dvector), allocatable :: vec_rst
             type(nek_dvector), allocatable :: bf
             character(len=128) :: msg
             integer :: irst, itmp
@@ -358,6 +359,8 @@
             logical :: fourier
             select type(vec_out)
             type is (nek_ext_dvector)
+               ! nothing to do without restart storage or for a first-order scheme
+               if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
                ! With the Fourier base flow, keep the same mode (direct/adjoint)
@@ -377,7 +380,8 @@
      &                                     silent         = .true.)
                end if
                nsteps = itmp
-               allocate(bf)
+               allocate(bf, vec_rst); 
+               call bf%init(); call vec_rst%init()
                call nek2vec(bf, vx, vy, vz, pr, t)
                do istep = nsteps + 1, nsteps + nrst
                   if (fourier) call self%bf%reconstruct(bf_time(self%bf, istep), vx, vy, vz)
@@ -387,7 +391,8 @@
                   call vec_out%save_rst(vec_rst, irst)
                end do
                call vec2nek(vx, vy, vz, pr, t, bf)
-               deallocate(bf)
+               call vec_rst%free(); call bf%free()
+               deallocate(bf, vec_rst)
                ! Reset iteration count and time
                istep = itmp
                time  = rtmp
@@ -408,13 +413,15 @@
 
          module procedure jac_get_rst
             character(len=*), parameter :: this_procedure = 'jac_get_rst'
-            type(nek_ext_dvector) :: vec_rst
+            type(nek_ext_dvector), allocatable :: vec_rst
             character(len=128) :: msg
             select type(vec_in)
             type is (nek_ext_dvector)
                if (vec_in%has_rst_fields()) then
+                  allocate(vec_rst); call vec_rst%init()
                   call vec_in%get_rst(vec_rst, istep)
                   call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+                  call vec_rst%free(); deallocate(vec_rst)
                end if
             class default
                call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)
@@ -467,20 +474,30 @@
             end if
          end function bf_time
 
-         subroutine set_phase_reference(x)
-         ! Store x_ref and f(x_ref) for the phase condition.
+         subroutine set_phase_reference(jac, x)
+         ! Store x_ref and f(x_ref) in the Jacobian for the phase condition.
          ! Overwrites vx, vy, vz, pr, t (compute_fdot advances one step).
+            class(nek_upo_jacobian), intent(inout) :: jac
             class(abstract_vector_rdp), intent(in) :: x
             character(len=*), parameter :: this_procedure = 'set_phase_reference'
             select type (x)
             type is (nek_ext_dvector)
-               xref_phase = x
+               call jac%xref_phase%init()
+               call jac%xref_phase%axpby(1.0_dp, x, 0.0_dp)   ! x_ref = x
+               call jac%fref_phase%init()
                call abs_ext_vec2nek(vx, vy, vz, pr, t, x)
-               call compute_fdot(fref_phase)          ! sets fref_phase%T = 0
-               has_phase_ref = .true.
+               call compute_fdot(jac%fref_phase)              ! sets fref_phase%T = 0
+               jac%has_phase_ref = .true.
                call nek_log_message("Phase reference set", this_module, this_procedure)
             class default
                call type_error('x','nek_ext_dvector','IN',this_module, this_procedure)
             end select
          end subroutine set_phase_reference
+
+         subroutine clear_phase_reference(jac)
+            class(nek_upo_jacobian), intent(inout) :: jac
+            call jac%xref_phase%free()
+            call jac%fref_phase%free()
+            jac%has_phase_ref = .false.
+         end subroutine clear_phase_reference
       end submodule

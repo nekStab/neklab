@@ -1,8 +1,12 @@
       module neklab
          use LightKrylov
+         use LightKrylov_Logger, only: logger_setup, logger_add_unit, 
+     &                                 logger_remove_unit, get_log_level
       !! --> Abstract Krylov methods.
          use neklab_vectors
       !! --> Definition of the abstract vectors in the Nek framework.
+         use neklab_logging
+      !! --> Logging utilities for Nek5000
          use neklab_utils
       !! --> Utility functions for Nek5000 setup
          use neklab_nek_setup
@@ -17,7 +21,8 @@
       !! --> OTD definition
          use neklab_analysis
       !! --> Stability analysis routines
-      
+         implicit none
+
          private
       
       !------------------------------------------
@@ -29,8 +34,8 @@
       
       ! Krylov factorizations.
          public :: initialize_krylov_subspace
-         public :: arnoldi_factorization, krylov_schur_restart
-         public :: lanczos_bidiagonalization, lanczos_tridiagonalization
+         public :: arnoldi, krylov_schur
+         public :: bidiagonalization, lanczos
 
       ! Basic vector operations.
          public :: zero_basis
@@ -51,13 +56,11 @@
       ! Definition of the abstract vectors in the Nek framework.
          public :: nek_dvector
          public :: nek_zvector
-         public :: nek_pr_dvector
          public :: nek_ext_dvector
       
       ! Implementation of the standard linear operators.
          public :: exptA_linop
          public :: exptA_temp_linop
-         public :: exptA_proj_linop
          public :: resolvent_linop
       
       ! Implementation of the abstract systems and Jacobians
@@ -91,11 +94,18 @@
       
       ! Various utilities.
          public :: nek2vec, vec2nek
-         public :: nek2ext_vec, ext_vec2nek
          public :: setup_nonlinear_solver, setup_linear_solver
+         public :: nek_init_basis, nek_free_basis
          public :: outpost_nek
 
+      ! Workspace sizes (number of vectors for the optional work= arguments).
+         public :: eigs_work_size, eighs_work_size, svds_work_size
+         public :: gmres_work_size, fgmres_work_size, cg_work_size
+         public :: newton_work_size
+
       ! Logging
-         public :: nek_log_information, nek_log_warning, nek_log_error, nek_log_message
+         public :: logger_setup, logger_add_unit, logger_remove_unit, get_log_level
+         public :: nek_log_message, nek_log_information, nek_log_warning, nek_log_message
+         public :: lk_debug_level, lk_information_level, lk_warning_level, lk_error_level, lk_none_level, lk_all_level
          public :: type_error, nek_stop_error
       end module neklab

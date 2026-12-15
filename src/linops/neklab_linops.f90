@@ -72,18 +72,18 @@ module neklab_linops
             module subroutine exptA_matvec(self, vec_in, vec_out)
                class(exptA_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
       
             module subroutine exptA_rmatvec(self, vec_in, vec_out)
                class(exptA_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
 
             module subroutine exptA_compute_rst(self, vec_out, nrst)
                class(exptA_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -126,18 +126,18 @@ module neklab_linops
             module subroutine exptA_temp_matvec(self, vec_in, vec_out)
                class(exptA_temp_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
       
             module subroutine exptA_temp_rmatvec(self, vec_in, vec_out)
                class(exptA_temp_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
 
             module subroutine exptA_temp_compute_rst(self, vec_out, nrst)
                class(exptA_temp_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -180,13 +180,13 @@ module neklab_linops
             module subroutine resolvent_matvec(self, vec_in, vec_out)
                class(resolvent_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
-               class(abstract_vector_cdp), intent(out) :: vec_out
+               class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
       
             module subroutine resolvent_rmatvec(self, vec_in, vec_out)
                class(resolvent_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
-               class(abstract_vector_cdp), intent(out) :: vec_out
+               class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
          end interface
 
@@ -293,7 +293,7 @@ module neklab_linops
          subroutine apply_exptA(vec_out, A, vec_in, tau, info, trans)
       !! Subroutine for the exponential propagator that conforms with the abstract interface
       !! defined in expmlib.f90
-            class(abstract_vector_rdp), intent(out) :: vec_out
+            class(abstract_vector_rdp), intent(inout) :: vec_out
       !! Output vector
             class(abstract_linop_rdp), intent(inout) :: A
       !! Linear operator

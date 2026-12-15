@@ -7,13 +7,14 @@ c-----------------------------------------------------------------------
       ! System for which we seek a fixed point
       type(nek_upo_system), allocatable :: sys
       ! State vectors
-      type(nek_ext_dvector) :: bf
-      ! Tolerance for the Newton solver
+      type(nek_ext_dvector), allocatable :: bf
+      ! Parameters for the Newton solver
+      integer, parameter :: tol_mode = 2
       real(dp) :: tol
       
       if (istep.eq.0) then
-         
          ! Load initial guess
+         allocate(bf); call bf%init()
          call load_fld('BF_1cyl.fld')
          call nek2vec(bf, vx, vy, vz, pr, t)
          ! Set initial guess for period
@@ -23,17 +24,21 @@ c-----------------------------------------------------------------------
          sys = nek_upo_system()
          sys%jacobian = nek_upo_jacobian()
          sys%jacobian%X = bf
-         call sys%init()
+         call sys%init(cfl_limit = 0.5_dp)
 
 	      ! Set Newton tolerance
-         tol = 1.0e-6_dp
+         tol = 1e-6_dp
 
          ! Compute fixed point
-         call newton_fixed_point_iteration(sys, bf, tol)
+         allocate(work(newton_work_size(gmres_work_size())))
+         call newton_fixed_point_iteration(sys, bf, tol, tol_mode=tol_mode, work=work)
 
          ! Outpost solution
          call outpost_nek(bf, "BF_")
 
+         ! Free memory
+         call nek_free_basis(work); deallocate(work)
+         call bf%free; deallocate(bf)
          call nek_end()
       end if
 
@@ -119,7 +124,7 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
-      use LightKrylov_Logger
+      use neklab
       include 'SIZE'
       include 'TOTAL'
       

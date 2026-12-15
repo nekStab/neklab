@@ -22,6 +22,7 @@ c     ---- Settings -----------------------------------------------------
       logical  :: test_zero_map    = .true.     ! test zero invariant map
       logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
+      logical  :: use_rst          = .false.    ! allocate storage for lagged data
       real(dp) :: tau              = 0.1_dp     ! integration time of exptA
       real(dp) :: cfl_limit        = 0.4_dp
       real(dp) :: ptol             = 1.0e-08_dp ! pressure tolerance
@@ -65,6 +66,9 @@ c     ---- what this run uses, in the log
       call log_setting('taylor_min_order', taylor_min_order)
 
       allocate(dvec, zvec, bf)
+      call dvec%init(use_rst=use_rst)
+      call zvec%init(use_rst=use_rst)
+      call bf%init(use_rst=use_rst)
 
       ! ---- base flow
       call load_fld(trim(base_flow))
@@ -133,6 +137,9 @@ c     ---- what this run uses, in the log
      &                      stop_on_failure  = .false.,
      &                      max_errors       = maxerr)
       call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      call bf%free(); call dvec%free(); call zvec%free()
+      deallocate(bf, dvec, zvec)
 
       call tests_completed()
       end
@@ -216,7 +223,7 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
-      use LightKrylov_Logger
+      use neklab
       include 'SIZE'
       include 'TOTAL'
       integer iel,ifc

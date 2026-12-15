@@ -27,6 +27,7 @@ c     ---- Settings -----------------------------------------------------
       logical  :: test_zero_map    = .true.     ! test zero invariant map
       logical  :: test_adjoint     = .false.    ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
+      logical  :: use_rst          = .false.    ! allocate storage for lagged data
       real(dp) :: cfl_limit        = 0.4_dp
       real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
       integer  :: ntrials_vec      = 10         ! vector axioms (cheap)
@@ -65,6 +66,8 @@ c     ---- what this run uses, in the log
       call log_setting('taylor_min_order', taylor_min_order)
 
       allocate(x0, evec)
+      call x0%init(use_rst=use_rst)
+      call evec%init(use_rst=use_rst)
 
       ! ---- snapshot + guessed period
       call load_fld(trim(snapshot))
@@ -109,6 +112,9 @@ c     ---- what this run uses, in the log
      &                      stop_on_failure  = .false.,
      &                      max_errors       = maxerr)
       call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      call x0%free(); call evec%free()
+      deallocate(x0, evec)
 
       call tests_completed()
       end
@@ -192,10 +198,9 @@ c-----------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine usrdat2
-      use LightKrylov_Logger
+      use neklab
       include 'SIZE'
       include 'TOTAL'
-      integer iel,ifc
 
       call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
 

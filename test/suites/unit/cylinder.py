@@ -54,3 +54,22 @@ class CylinderPeriodicOrbit(CylinderUnitTest):
       "nek_upo_system.linearization",
       *linop("nek_upo_system%jacobian.axioms", adjoint=False),
    ]
+
+class CylinderRestartStorage(CylinderUnitTest):
+   """Restart fields of the time integrators, on exptA.
+
+   n matvecs over T/n against one integration over T, at the same dt, for
+   n = 2, 4, ..., 2**nlevels and dt = dt0, dt0/2, ... With restart storage
+   every split gives the continuous result; without, the error decreases
+   as dt^2.
+   """
+   folder = "cylinder_restart_storage"
+   par = {
+      "GENERAL":  {"endTime": 1.0},
+      "PRESSURE": {"residualProj": "yes"},
+      "VELOCITY": {"residualProj": "no"},
+   }
+   checks = [
+      "restart.off_error_order_dt",
+      "restart.on_independent_of_nsplit",
+   ]

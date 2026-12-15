@@ -102,25 +102,25 @@
             module subroutine nonlinear_map(self, vec_in, vec_out, atol)
                class(nek_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map
       
             module subroutine jac_exptA_matvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_matvec
       
             module subroutine jac_exptA_rmatvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_rmatvec
 
             module subroutine jac_exptA_compute_rst(self, vec_out, nrst)
                class(nek_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -173,25 +173,25 @@
             module subroutine nonlinear_map_temp(self, vec_in, vec_out, atol)
                class(nek_temp_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_temp
       
             module subroutine jac_exptA_temp_matvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_matvec
       
             module subroutine jac_exptA_temp_rmatvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_rmatvec
 
             module subroutine jac_exptA_temp_compute_rst(self, vec_out, nrst)
                class(nek_temp_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -220,6 +220,9 @@
             type(nek_system_settings), private :: opts
             type(nek_fourier_baseflow) :: bf
             !! Fourier modes of the trajectory of the last residual evaluation (BF_FOURIER)
+            type(nek_ext_dvector), private :: xref_phase, fref_phase
+            !! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
+            logical, private :: has_phase_ref = .false.
          contains
             private
             procedure, pass(self), public :: matvec => jac_direct_map
@@ -264,25 +267,25 @@
             module subroutine nonlinear_map_upo(self, vec_in, vec_out, atol)
                class(nek_upo_system), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_upo
 
             module subroutine jac_direct_map(self, vec_in, vec_out)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_direct_map
       
             module subroutine jac_adjoint_map(self, vec_in, vec_out)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_adjoint_map
 
             module subroutine jac_compute_rst(self, vec_out, nrst)
                class(nek_upo_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(out) :: vec_out
+               class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
             end subroutine
 
@@ -296,10 +299,11 @@
       contains
       
          subroutine compute_fdot(vec)
-            class(nek_ext_dvector), intent(out) :: vec
+            class(nek_ext_dvector), intent(inout) :: vec
       ! internal
-            type(nek_ext_dvector) :: vec_in
+            type(nek_ext_dvector), allocatable :: vec_in
       ! copy initial condition
+            allocate(vec_in); call vec_in%init()
             call nek2vec(vec_in, vx, vy, vz, pr, t)
       ! Integrate the nonlinear equations forward in time.
             time = 0.0_dp
@@ -313,8 +317,9 @@
       !    f'(X(t0)) ~ ( f(X(t0+dt)) - f(X(t0)) ) / dt
       !
             call vec%sub(vec_in)
-            call vec%scal(1.0/dt)
+            call vec%scal(1.0_dp/dt)
             vec%T = 0.0_dp ! ensure that the period shift vec_out%T is zero
+            call vec_in%free(); deallocate(vec_in)
             return
          end subroutine compute_fdot
 

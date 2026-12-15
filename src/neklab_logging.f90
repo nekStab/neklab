@@ -13,7 +13,9 @@
          use stdlib_strings, only: padl
          use stdlib_optval, only: optval
          use LightKrylov, only: dp
-         use LightKrylov_Logger
+         use LightKrylov_Logger, only: type_error, stop_error, logger_writes_to_stdout,
+     &                                 log_message, log_information, log_warning, log_debug
+
          implicit none
          include "SIZE"
          include "TOTAL"
@@ -21,7 +23,9 @@
          character(len=*), parameter, private :: this_module = 'neklab_logging'
 
    ! Messages
-         public :: nek_log_message, nek_log_information, nek_log_warning, nek_log_debug, nek_stop_error
+         public :: nek_log_message, nek_log_information, nek_log_warning
+         public :: nek_log_debug, nek_stop_error
+         public :: type_error
    ! Settings
          public :: log_setting, set_option, src_of
 

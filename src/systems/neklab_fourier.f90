@@ -122,6 +122,9 @@
             self%ra = 0.0_dp; self%rb = 0.0_dp; self%qa = 0.0_dp; self%qb = 0.0_dp
             self%energy = 0.0_dp
 
+            call self%x_tag%init()
+            call self%fdot_end%init()
+
             write(msg,'(A,I0,A,I0,A,I0,A,ES10.3)') 'Sampling the base flow: kmax = ',
      &         self%kmax, ', ', self%nsteps/self%stride, ' samples (stride ',
      &         self%stride, '), tol = ', self%tol
@@ -218,12 +221,9 @@
       ! Jumps: r = u(T) - u(0), d = u'(T) - u'(0) (2nd-order one-sided differences)
       !    u'(0) ~ (-3 u(0) + 4 u(dt) - u(2dt))/(2dt)
       !    u'(T) ~ ( 3 u(T) - 4 u(T-dt) + u(T-2dt))/(2dt)
-            self%drift(1:n,1) = xT%vx(1:n) - x0%vx(1:n)
-            self%drift(1:n,2) = xT%vy(1:n) - x0%vy(1:n)
-            if (self%ncomp == 3) self%drift(1:n,3) = xT%vz(1:n) - x0%vz(1:n)
-            call slope_jump(1, x0%vx, xT%vx)
-            call slope_jump(2, x0%vy, xT%vy)
-            if (self%ncomp == 3) call slope_jump(3, x0%vz, xT%vz)
+            call jumps(1, x0%vx, xT%vx)
+            call jumps(2, x0%vy, xT%vy)
+            if (self%ncomp == 3) call jumps(3, x0%vz, xT%vz)
             if (self%nsteps < 4) self%slope = 0.0_dp
             deallocate(self%u1, self%u2, self%um1, self%um2)
 
@@ -307,13 +307,16 @@
             self%x_tag    = x0
             self%is_ready = .true.
          contains
-            subroutine slope_jump(i, f0, fT)
+            subroutine jumps(i, f0, fT)
+            ! f0, fT: one velocity component at t = 0 and t = T (explicit shape:
+            ! the rank-4 field is passed by sequence association).
                integer,  intent(in) :: i
-               real(dp), intent(in) :: f0(:), fT(:)
+               real(dp), intent(in) :: f0(lv), fT(lv)
+               self%drift(1:n,i) = fT(1:n) - f0(1:n)
                self%slope(1:n,i) = ( 3.0_dp*fT(1:n) - 4.0_dp*self%um1(1:n,i) + self%um2(1:n,i)
      &                             + 3.0_dp*f0(1:n) - 4.0_dp*self%u1(1:n,i)  + self%u2(1:n,i) )
      &                             /(2.0_dp*self%dt)
-            end subroutine slope_jump
+            end subroutine jumps
          end subroutine fbf_finalize
 
       !---------------------------------------------------------------------
@@ -350,17 +353,19 @@
       !! True if the modes were built from the state X (same field and period).
             class(nek_fourier_baseflow), intent(in) :: self
             class(abstract_vector_rdp), intent(in) :: X
-            type(nek_ext_dvector) :: dx
+            type(nek_ext_dvector), allocatable :: dx
             real(dp) :: ref
             ok = .false.
             if (.not. self%is_ready) return
             select type (X)
             type is (nek_ext_dvector)
                if (abs(X%T - self%period) > 1.0e-12_dp*self%period) return
-               dx = X
+               allocate(dx); call dx%init()
+               call dx%axpby(1.0_dp, X, 0.0_dp)      ! dx = X
                call dx%sub(self%x_tag)
                ref = max(1.0_dp, self%x_tag%norm())
                ok = dx%norm() <= 1.0e-12_dp*ref
+               call dx%free(); deallocate(dx)
             class default
                ok = .false.
             end select
@@ -393,7 +398,7 @@
             allocate(wx(lv), wy(lv), wz(lv), wp(lp), wt(lt*ldimt))
             wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
 
-            call nek_log_messag('Outposting Fourier base flow fields.', this_module, this_procedure)
+            call nek_log_message('Outposting Fourier base flow fields.', this_module, this_procedure)
             call put(self%a(:,:,0), pfc)
             do k = 1, self%nk
                call put(self%a(:,:,k), pfc)
@@ -444,6 +449,8 @@
             if (allocated(self%qa))     deallocate(self%qa)
             if (allocated(self%qb))     deallocate(self%qb)
             if (allocated(self%energy)) deallocate(self%energy)
+            call self%x_tag%free()
+            call self%fdot_end%free()
             self%nk = -1
             self%nsamp = 0
             self%is_ready = .false.
