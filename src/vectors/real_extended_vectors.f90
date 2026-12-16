@@ -50,7 +50,7 @@
       ! Exchange the storage of two vectors without copying (move_alloc).
          type(nek_ext_dvector), allocatable :: tmp
          logical :: flag
-         real(kind=dp) :: t_
+         real(dp) :: t_
          select type (other)
          type is (nek_ext_dvector)
             allocate(tmp)
@@ -88,7 +88,7 @@
          module procedure nek_ext_drand
          logical :: normalize
          integer :: ix, iy, iz, iel, ieg, m
-         real(kind=dp) :: xl(ldim), fcoeff(3), alpha
+         real(dp) :: xl(ldim), fcoeff(3), alpha
          call check_ready(allocated(self%vx), 'self', 'nek_ext_drand')
          normalize = optval(ifnorm, .false.)
       
@@ -295,7 +295,7 @@
 
          module procedure nek_ext_ddot
          character(len=*), parameter :: this_procedure = 'nek_ext_ddot'
-         real(kind=dp), external :: glsc3
+         real(dp), external :: glsc3
          integer :: lvn, m
 
          lvn = nx1*ny1*nz1*nelv

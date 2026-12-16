@@ -6,9 +6,9 @@
          use neklab_nek_forcing, only: set_neklab_forcing, zero_neklab_forcing
          implicit none
       
-         complex(kind=dp), parameter :: zero_cdp = cmplx(0.0_dp, 0.0_dp, kind=dp)
-         complex(kind=dp), parameter :: one_cdp = cmplx(1.0_dp, 0.0_dp, kind=dp)
-         complex(kind=dp), parameter :: im_cdp = cmplx(0.0_dp, 1.0_dp, kind=dp)
+         complex(dp), parameter :: zero_cdp = cmplx(0.0_dp, 0.0_dp, dp)
+         complex(dp), parameter :: one_cdp = cmplx(1.0_dp, 0.0_dp, dp)
+         complex(dp), parameter :: im_cdp = cmplx(0.0_dp, 1.0_dp, dp)
          real(dp), parameter :: pi_dp = 4.0_dp*atan(1.0_dp)
       
       contains
@@ -89,7 +89,7 @@
       ! internal
             type(exptA_linop), allocatable :: exptA
             type(nek_dvector), allocatable :: b
-            real(kind=dp) :: tau
+            real(dp) :: tau
             select type (vec_in)
             type is (nek_zvector)
                select type (vec_out)

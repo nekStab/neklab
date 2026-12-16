@@ -44,18 +44,18 @@
                                                         ! sampled during the residual evaluation
 
          type, public :: nek_system_settings
-            real(kind=dp) :: cfl_limit         = 0.0_dp
-            real(kind=dp) :: p2v_factor        = 0.0_dp
-            real(kind=dp) :: newton_tol_factor = 0.0_dp
-            real(kind=dp) :: ptol_min_par      = 0.0_dp
-            real(kind=dp) :: vtol_min_par      = 0.0_dp
+            real(dp) :: cfl_limit         = 0.0_dp
+            real(dp) :: p2v_factor        = 0.0_dp
+            real(dp) :: newton_tol_factor = 0.0_dp
+            real(dp) :: ptol_min_par      = 0.0_dp
+            real(dp) :: vtol_min_par      = 0.0_dp
             logical       :: recompute_dt      = .true.
             logical       :: is_set            = .false.
       ! periodic orbits only
             integer       :: baseflow_mode     = BF_COSOLVE
             integer       :: fourier_kmax      = 0          ! harmonics accumulated
             integer       :: fourier_stride    = 0          ! sample every n-th step
-            real(kind=dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
+            real(dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
             logical       :: outpost_BF        = .false.    ! output the baseflow to a file
             logical       :: verbose           = .false.    ! print information about the Fourier baseflow construction
          end type nek_system_settings
@@ -89,9 +89,9 @@
          interface
             module subroutine init_nek_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
             end subroutine
 
@@ -160,9 +160,9 @@
          interface
             module subroutine init_nek_temp_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_temp_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
             end subroutine
 
@@ -237,15 +237,15 @@
      &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride,
      &                                            outpost_BF, verbose)
                class(nek_upo_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
                integer, optional, intent(in) :: baseflow_mode
                !! BF_COSOLVE (default) or BF_FOURIER
                integer, optional, intent(in) :: fourier_kmax
                !! harmonics accumulated during the nonlinear run [32]
-               real(kind=dp), optional, intent(in) :: fourier_tol
+               real(dp), optional, intent(in) :: fourier_tol
                !! relative error of the truncated series (fluctuating part) [1e-6]
                integer, optional, intent(in) :: fourier_stride
                !! sample the nonlinear run every fourier_stride steps [1]

@@ -1,4 +1,4 @@
-submodule(neklab_linops) lns_operator
+      submodule(neklab_linops) lns_operator
       !! Linearised Navier-Stokes operator A = P L P (velocity only, PN-PN-2).
       !!
       !! Discrete form (B: mass, K: stiffness, Q: dssum, M: Dirichlet mask,
@@ -60,7 +60,7 @@ submodule(neklab_linops) lns_operator
      &                        vec_in%vx,  vec_in%vy,  vec_in%vz,
      &                        bf%vx,      bf%vy,      bf%vz,
      &                        trans         = .false.,
-     &                        ifadv         = opts%if_advection,
+     &                        ifadv         = opts%include_convection,
      &                        project_input = opts%project_input,
      &                        ptol          = opts%ptol)
                end associate
@@ -88,7 +88,7 @@ submodule(neklab_linops) lns_operator
      &                        vec_in%vx,  vec_in%vy,  vec_in%vz,
      &                        bf%vx,      bf%vy,      bf%vz,
      &                        trans         = .true.,
-     &                        ifadv         = opts%if_advection,
+     &                        ifadv         = opts%include_convection,
      &                        project_input = opts%project_input,
      &                        ptol          = opts%ptol)
                end associate
@@ -107,10 +107,10 @@ submodule(neklab_linops) lns_operator
 
          module procedure lns_apply
          character(len=*), parameter :: this_procedure = 'lns_apply'
-         real(kind=dp), allocatable :: px(:), py(:), pz(:)
-         real(kind=dp), allocatable :: wx(:), wy(:), wz(:)
-         real(kind=dp), allocatable :: cx(:), cy(:), cz(:)
-         real(kind=dp), allocatable :: h2inv(:), pdum(:)
+         real(dp), allocatable :: px(:), py(:), pz(:)
+         real(dp), allocatable :: wx(:), wy(:), wz(:)
+         real(dp), allocatable :: cx(:), cy(:), cz(:)
+         real(dp), allocatable :: h2inv(:), pdum(:)
          logical :: transpose, if_advection, project_input_
          integer :: n, ifield_save
 
@@ -141,7 +141,7 @@ submodule(neklab_linops) lns_operator
          if (if_advection) then
             call log_debug('advection', this_module, this_procedure)
             allocate (cx(lv), cy(lv), cz(lv), source=0.0_dp)
-            call lns_advection(cx, cy, cz, px, py, pz, bx, by, bz, adjoint_)
+            call lns_advection(cx, cy, cz, px, py, pz, bx, by, bz, trans=transpose)
             call col2(cx, vtrans, n)
             call col2(cy, vtrans, n)
             if (if3d) call col2(cz, vtrans, n)
@@ -165,10 +165,10 @@ submodule(neklab_linops) lns_operator
       !! without usrdiv and without the residual projection history (ifprjp), so a
       !! call does not touch the state of the time-stepper.
          character(len=*), parameter :: this_procedure = 'lns_project_div_free'
-         real(kind=dp), allocatable :: h1(:), h2(:), h2inv(:)
-         real(kind=dp), allocatable :: w1(:), w2(:), w3(:), dv1(:), dv2(:), dv3(:)
-         real(kind=dp), allocatable :: pcorr(:)
-         real(kind=dp) :: p21_save, tolps_save, tolpdf_save
+         real(dp), allocatable :: h1(:), h2(:), h2inv(:)
+         real(dp), allocatable :: w1(:), w2(:), w3(:), dv1(:), dv2(:), dv3(:)
+         real(dp), allocatable :: pcorr(:)
+         real(dp) :: p21_save, tolps_save, tolpdf_save
          integer :: n1, n2, ifield_save
 
          if (ifsplit) call nek_stop_error('lns_project_div_free needs PN-PN-2.', this_module, this_procedure)
@@ -221,7 +221,7 @@ submodule(neklab_linops) lns_operator
 
          module procedure lns_diffusion
       !! -K_mu u with Nek's own operator (axhelm, or axhmsf with the stress formulation).
-         real(kind=dp), allocatable :: h1(:), h2(:)
+         real(dp), allocatable :: h1(:), h2(:)
          integer :: n, ifield_save
          n = lx1*ly1*lz1*nelv
          allocate (h1(lv), h2(lv), source=0.0_dp)
@@ -238,7 +238,7 @@ submodule(neklab_linops) lns_operator
          module procedure lns_advection
       !! Dealiased (convect_new) with an explicit convecting field: does not
       !! depend on vx/vy/vz, ifpert or the cached vxd.
-         real(kind=dp), allocatable :: tx(:), ty(:), tz(:), gx(:), gy(:), gz(:)
+         real(dp), allocatable :: tx(:), ty(:), tz(:), gx(:), gy(:), gz(:)
          logical :: transpose
          integer :: n
          transpose = optval(trans, .false.)
@@ -252,7 +252,7 @@ submodule(neklab_linops) lns_operator
          call convect_new(fy, uy, .false., bx, by, bz, .false.)
          if (if3d) call convect_new(fz, uz, .false., bx, by, bz, .false.)
 
-         if (.not. adjoint_) then
+         if (.not. transpose) then
       ! + B (u.grad) U
             call convect_new(tx, bx, .false., ux, uy, uz, .false.)
             call convect_new(ty, by, .false., ux, uy, uz, .false.)

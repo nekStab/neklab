@@ -83,9 +83,13 @@
             type is (nek_dvector)
                select type (vec_out)
                type is (nek_dvector)
+      ! P L P u with the CURRENT base flow (vx, vy, vz): with solve_baseflow
+      ! the base flow evolves in time, so self%baseflow (initial) is not used.
                   call vec_out%zero()
-                  call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr, 
-     &                           vec_in%vx, vec_in%vy, vec_in%vz, vx, vy, vz, trans=.false.)
+                  call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr,
+     &                           vec_in%vx,  vec_in%vy,  vec_in%vz,
+     &                           vx,         vy,         vz,
+     &                           trans = .false.)
                class default
                   call type_error('vec_out','nek_dvector','OUT',this_module,'apply_LNS')
                end select
@@ -105,9 +109,13 @@
             type is (nek_dvector)
                select type (vec_out)
                type is (nek_dvector)
-               call vec_out%zero()
-               call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr, 
-  &                           vec_in%vx, vec_in%vy, vec_in%vz, vx, vy, vz, trans=.true.)
+      ! P L+ P u with the CURRENT base flow (vx, vy, vz): with solve_baseflow
+      ! the base flow evolves in time, so self%baseflow (initial) is not used.
+                  call vec_out%zero()
+                  call lns_apply(vec_out%vx, vec_out%vy, vec_out%vz, vec_out%pr,
+     &                           vec_in%vx,  vec_in%vy,  vec_in%vz,
+     &                           vx,         vy,         vz,
+     &                           trans = .true.)
                class default
                   call type_error('vec_out','nek_dvector','OUT',this_module,'apply_adjLNS')
                end select
@@ -287,7 +295,7 @@
             if (if3d) then
                call mxm(vzp, lv, real(eigvec), r, vzr, r)
             else
-               call rzero(vzp, lv)
+               call rzero(vzr, lv*r)
             end if
       !! project modes (imaginary part)
       !      call mxm(vxp, lv,aimag(eigvec), r, vxi, r)
