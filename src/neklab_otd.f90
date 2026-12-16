@@ -222,8 +222,8 @@
             complex(dp), dimension(self%r, self%r), intent(out) :: eigvec
             logical, intent(in) :: ifprint
       ! internals
+            real(dp), dimension(self%r, self%r) :: Lwrk
             real(dp), dimension(self%r) :: s
-            real(dp), dimension(self%r, self%r) :: Lsym
             real(dp), dimension(self%r) :: ls
             real(dp), dimension(self%r, self%r) :: vs
             complex(dp), dimension(self%r) :: l
@@ -236,8 +236,8 @@
             write (fmt_Lr, '("(I8,1X,F15.8,A,",I0,"(1X,E15.8),A,",I0,"(1X,E15.8))")') r, r
       
       ! compute eigenvalues of the symmetrized operator
-            Lsym = 0.5_dp*(Lr + transpose(Lr))
-            call eigh(Lsym, ls, vectors=vs)
+            Lwrk = 0.5_dp*(Lr + transpose(Lr))
+            call eigh(Lwrk, ls, vectors=vs)
             do i = 1, r
                sigma(i)   = ls(   r + 1 - i)
                svec(:, i) = vs(:, r + 1 - i)
@@ -253,7 +253,8 @@
       ! outpost projected modes?
       
       ! compute eigenvalues of Lr
-            call eig(Lr, l, right=v)
+            Lwrk = Lr
+            call eig(Lwrk, l, right=v)
             s = real(l)
             call sort_index(s, idx, reverse=.true.)
             do i = 1, r

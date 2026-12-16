@@ -230,7 +230,9 @@
          ifield = 1
          call copy(h1, vdiff, n)
          call ophx(fx, fy, fz, ux, uy, uz, h1, h2)
-         call opchsign(fx, fy, fz)
+         call chsign(fx, n)
+         call chsign(fy, n)
+         call chsign(fz, n)
          if (.not. if3d) fz = 0.0_dp
          ifield = ifield_save
          end procedure
@@ -259,7 +261,9 @@
             if (if3d) call convect_new(tz, bz, .false., ux, uy, uz, .false.)
          else
       ! -B (U.grad) u + B (grad U)^T u,   ((grad U)^T u)_i = sum_j u_j d_i U_j
-            call opchsign(fx, fy, fz)
+            call chsign(fx, n)
+            call chsign(fy, n)
+            call chsign(fz, n)
             allocate (gx(lv), gy(lv), gz(lv), source=0.0_dp)
             call gradm1(gx, gy, gz, bx)
             call col3(tx, ux, gx, n)

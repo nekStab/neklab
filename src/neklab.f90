@@ -62,6 +62,8 @@
          public :: exptA_linop
          public :: exptA_temp_linop
          public :: resolvent_linop
+         public :: lns_linop
+         public :: lns_exptA_linop
       
       ! Implementation of the abstract systems and Jacobians
          public :: nek_system, nek_jacobian
