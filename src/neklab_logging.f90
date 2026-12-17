@@ -14,7 +14,9 @@
          use stdlib_optval, only: optval
          use LightKrylov, only: dp
          use LightKrylov_Logger, only: type_error, stop_error, logger_writes_to_stdout,
-     &                                 log_message, log_information, log_warning, log_debug
+     &                                 log_message, log_information, log_warning, log_debug,
+     &                                 get_log_level, lk_debug_level, lk_information_level,
+     &                                 lk_warning_level
 
          implicit none
          include "SIZE"
@@ -72,7 +74,7 @@
             character(len=256) :: fmt_
             fmt_ = line_fmt('INFO:', module, procedure, fmt)
             call log_information(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
+            if (echo_to_stdout(lk_information_level)) print fmt_, trim(msg)
          end subroutine nek_log_information
 
          subroutine nek_log_warning(msg, module, procedure, fmt)
@@ -81,7 +83,7 @@
             character(len=256) :: fmt_
             fmt_ = line_fmt('WARNING:', module, procedure, fmt)
             call log_warning(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
+            if (echo_to_stdout(lk_warning_level)) print fmt_, trim(msg)
          end subroutine nek_log_warning
 
          subroutine nek_log_debug(msg, module, procedure, fmt)
@@ -90,7 +92,7 @@
             character(len=256) :: fmt_
             fmt_ = line_fmt('DEBUG:', module, procedure, fmt)
             call log_debug(msg, module, procedure)
-            if (nid == 0 .and. .not. logger_writes_to_stdout()) print fmt_, trim(msg)
+            if (echo_to_stdout(lk_debug_level)) print fmt_, trim(msg)
          end subroutine nek_log_debug
 
          subroutine nek_stop_error(msg, module, procedure, fmt)
@@ -100,6 +102,11 @@
             if (present(fmt)) continue
             call stop_error(msg, module=module, procedure=procedure)
          end subroutine nek_stop_error
+
+         logical function echo_to_stdout(level)
+            integer, intent(in) :: level
+            echo_to_stdout = nid == 0 .and. .not. logger_writes_to_stdout() .and. level >= get_log_level()
+         end function echo_to_stdout
 
          function line_fmt(prefix, module, procedure, fmt) result(fmt_)
    ! fmt if given, otherwise ("<prefix> <module> % <procedure> :",1X,A)
