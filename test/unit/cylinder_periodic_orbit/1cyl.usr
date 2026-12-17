@@ -4,10 +4,6 @@ c
 c     nek_ext_dvector, nek_upo_system + nek_upo_jacobian, on the unsteady
 c     snapshot.fld with a guessed period.
 c
-c     No adjoint check: the adjoint of the period map needs the base
-c     flow backwards in time, which the simultaneous integration cannot
-c     provide (it is tested with the Fourier base flow instead).
-c
 c     Settings: the initialised variables at the top of userchk. The test
 c     harness (suites/unit/cylinder.py) edits them in its scratch copy.
 c-----------------------------------------------------------------------
@@ -25,7 +21,7 @@ c     ---- Settings -----------------------------------------------------
       character(len=128) :: snapshot = 'snapshot.fld'
       real(dp) :: period           = 0.1_dp     ! guessed period
       logical  :: test_zero_map    = .true.     ! test zero invariant map
-      logical  :: test_adjoint     = .false.    ! test adjoint compatibility
+      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
       logical  :: use_rst          = .false.    ! allocate storage for lagged data
       real(dp) :: cfl_limit        = 0.4_dp
@@ -102,6 +98,8 @@ c     ---- what this run uses, in the log
       call check_taylor(this_test, orders, taylor_min_order)
 
       this_test = 'nek_upo_system%jacobian.axioms'
+      call sys_upo%eval(x0, evec, taylor_tol) ! record at x0
+      sys_upo%jacobian%X = x0
       ok = verify_linop_axioms(sys_upo%jacobian, x0,
      &                      ntrials          = ntrials_lin,
      &                      tolerance        = lin_tol,
