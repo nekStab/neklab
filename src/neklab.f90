@@ -89,9 +89,6 @@
          public :: compute_LNS_laplacian
          public :: apply_Lv, apply_L
       
-      ! Forcing function export
-         public :: neklab_forcing
-      
       ! Various utilities.
          public :: nek2vec, vec2nek
          public :: setup_nonlinear_solver, setup_linear_solver
@@ -105,7 +102,8 @@
 
       ! Logging
          public :: logger_setup, logger_add_unit, logger_remove_unit, get_log_level
-         public :: nek_log_message, nek_log_information, nek_log_warning, nek_log_message
-         public :: lk_debug_level, lk_information_level, lk_warning_level, lk_error_level, lk_none_level, lk_all_level
+         public :: nek_log_message, nek_log_information, nek_log_warning
+         public :: lk_debug_level, lk_information_level, lk_warning_level
+         public :: lk_error_level, lk_none_level, lk_all_level
          public :: type_error, nek_stop_error
       end module neklab
