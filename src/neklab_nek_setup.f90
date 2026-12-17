@@ -33,8 +33,57 @@
          public :: nek_log_message, nek_log_warning, nek_log_information, nek_log_debug, nek_stop_error
       ! Utilities for file handling
          public :: set_fldindex
+      ! CFL with a registered transport velocity (2Dh torsion)
+         public :: cfl_velocity_hook, set_cfl_velocity_hook, clear_cfl_velocity_hook
+         public :: neklab_cfl, neklab_cfl_scale
+ 
+         abstract interface
+            subroutine cfl_velocity_hook(cx, cy, cz)
+      !! Fills the velocity that sets the explicit advective limit.
+               import :: dp, lv
+               real(dp), dimension(lv), intent(out) :: cx, cy, cz
+            end subroutine cfl_velocity_hook
+         end interface
+         procedure(cfl_velocity_hook), pointer, private :: cfl_hook => null()
+         real(dp), dimension(lv), private :: cfl_cx, cfl_cy, cfl_cz
  
       contains
+ 
+         subroutine set_cfl_velocity_hook(hook)
+      !! Register the velocity used by every CFL neklab computes (recompute_dt,
+      !! dt = 0, variable dt). Without a hook: (vx, vy, vz), as before.
+            procedure(cfl_velocity_hook) :: hook
+            cfl_hook => hook
+            call nek_log_message('CFL velocity hook registered.', this_module, 'set_cfl_velocity_hook')
+         end subroutine set_cfl_velocity_hook
+ 
+         subroutine clear_cfl_velocity_hook()
+            cfl_hook => null()
+         end subroutine clear_cfl_velocity_hook
+ 
+         subroutine neklab_cfl(cfl, dt_)
+      !! compute_cfl on the hook velocity, or on (vx, vy, vz) without a hook.
+            real(dp), intent(out) :: cfl
+            real(dp), intent(in)  :: dt_
+            if (associated(cfl_hook)) then
+               call cfl_hook(cfl_cx, cfl_cy, cfl_cz)
+               call compute_cfl(cfl, cfl_cx, cfl_cy, cfl_cz, dt_)
+            else
+               call compute_cfl(cfl, vx, vy, vz, dt_)
+            end if
+         end subroutine neklab_cfl
+ 
+         real(dp) function neklab_cfl_scale() result(scl)
+      !! CFL(vx, vy, vz) / CFL(hook) <= 1; 1 without a hook. Scales Nek's own CFL
+      !! target in variable-dt runs (setdt sees only vx, vy, vz).
+            real(dp) :: c0, c1
+            scl = 1.0_dp
+            if (.not. associated(cfl_hook)) return
+            call compute_cfl(c0, vx, vy, vz, 1.0_dp)
+            call neklab_cfl(c1, 1.0_dp)
+            if (c1 > 0.0_dp) scl = min(1.0_dp, c0/c1)
+         end function neklab_cfl_scale
+ 
  
          subroutine setup_nek(LNS, transpose, solve_baseflow, recompute_dt, variable_dt, endtime, vtol, ptol, cfl_limit, solve_temperature, silent)
             logical, intent(in) :: LNS
@@ -179,9 +228,9 @@
             if (variable_dt_) then
                iffxdt = .false.
                ! always recompute dt and flush the internal dtold variable
-               call compute_cfl(ctarg, vx, vy, vz, 1.0_dp)
+               call neklab_cfl(ctarg, 1.0_dp)
                dt = param(26)/ctarg
-               call compute_cfl(ctarg, vx, vy, vz, dt)
+               call neklab_cfl(ctarg, dt)
                if (dt <= 0.0_dp) then
                   call nek_stop_error('dt = 0 and a zero velocity field: no CFL to take dt from. '//
      &            'Set dt > 0 in the .par or start from a non-zero field.', this_module, this_procedure)
@@ -222,10 +271,10 @@
                ! Recompute dt
                if (recompute_dt_) then
                   dt_old = dt
-                  call compute_cfl(ctarg, vx, vy, vz, 1.0_dp)
+                  call neklab_cfl(ctarg, 1.0_dp)
                   dt = param(26)/ctarg; nsteps = ceiling(param(10)/dt)
                   dt = param(10)/nsteps; param(12) = dt
-                  call compute_cfl(ctarg, vx, vy, vz, dt)
+                  call neklab_cfl(ctarg, dt)
                   write (msg, '(A,F10.6)') 'Recomputed dt/nsteps from the target CFL and the current '//
      &               'base flow: effective CFL = ', ctarg
                   if (dt /= dt_old) then

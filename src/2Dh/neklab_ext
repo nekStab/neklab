@@ -1,0 +1,43 @@
+# Objects of the 2Dh package, appended to USR after neklab.o, in build order
+# (make -j1): a module after the modules it uses, a submodule after its parent.
+# Each needs its rule in makefile_ext.
+# A case compiles them only with "2Dh" in its neklab.opts (see app/makeneklab).
+# Commented lines: files still to port (2Dh_optional/PLAN.md, phase 3-4);
+# uncomment here and in makefile_ext when the file exists.
+
+# --- utilities (core only)
+neklab_timing.o
+neklab_2Dh_utils.o
+
+# --- solver/ (core only)
+neklab_2Dh_common.o
+neklab_2Dh_planar.o
+neklab_2Dh_torsion.o
+neklab_2Dh_axisym.o
+neklab_2Dh_stepper.o
+
+# --- torus_2Dh/: the t2Dh object and its submodules, I/O, Fourier tools
+neklab_t2Dh.o
+t2Dh_flowrate.o
+t2Dh_gs.o
+t2Dh_newton_io.o
+t2Dh_tfft.o
+# t2Dh_orbit.o   # phase 4: orbit trajectory (replaces t2Dh_bf_buffer)
+
+# --- linops/: parent, then submodules
+neklab_2Dh_linops.o
+exponential_propagator_2Dh.o
+# floquet_operator_2Dh.o   # phase 4
+
+# --- systems/: parent, then submodules                                  phase 3-4
+# neklab_2Dh_systems.o
+# fixed_point_2Dh_axisym.o
+# fixed_point_torus_2Dh.o
+# periodic_orbit_torus_2Dh.o   # phase 4
+
+# --- drivers and post-processing
+# t2Dh_tfft_run.o   # phase 4
+# neklab_analysis_torus_2Dh.o   # phase 3
+
+# --- public interface, always last
+neklab_2Dh.o
