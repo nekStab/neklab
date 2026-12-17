@@ -190,6 +190,35 @@ USR_NEKLAB+=" neklab_analysis.o"
 USR_NEKLAB+=" neklab.o"
 
 #-------------------------------------------------------------------------------
+# Optional packages (conditional compilation)
+#
+# A package is a directory src/<name>/ with two files:
+#    neklab_ext     its object files, one per line, in build order
+#    makefile_ext   their make rules
+# A case enables it with its name in ./neklab.opts or NEKLAB_OPTIONAL="2Dh";
+# an absolute path names a package outside the neklab tree.
+#-------------------------------------------------------------------------------
+NEKLAB_EXTENSION="${NEKLAB_EXTENSION:-} $([[ -f neklab.ext ]] && sed 's/#.*//' neklab.ext)"
+EXT_ENABLED=""
+for neklab_extension in $NEKLAB_EXTENSION; do
+   [[ " $EXT_ENABLED " == *" $neklab_extension "* ]] && continue
+   [[ "$neklab_extension" == /* ]] && dir=$neklab_extension || dir=$NEKLAB_SOURCE_ROOT/src/$neklab_extension
+   if [[ ! -f "$dir/neklab_ext" || ! -f "$dir/makefile_ext" ]]; then
+      echo "ERROR: package '$neklab_extension' is requested (neklab.ext / NEKLAB_EXTENSION), but $dir has no neklab_ext and makefile_ext."
+      exit 1
+   fi
+   echo "include $dir/makefile_ext" >> makefile_usr.inc
+   for obj in $(sed 's/#.*//' "$dir/neklab_ext"); do
+      if [[ " $USR_NEKLAB " == *" $obj "* ]]; then
+         echo "ERROR: package '$neklab_extension' lists $obj, which neklab or another package already builds."
+         exit 1
+      fi
+      USR_NEKLAB+=" $obj"
+   done
+   EXT_ENABLED+=" $neklab_extension"
+done
+
+#-------------------------------------------------------------------------------
 # Casename detection (strict: exactly one .usr, dummy excluded)
 #-------------------------------------------------------------------------------
 usr_files=()
@@ -225,12 +254,31 @@ if [[ $1 == "clean" ]]; then
 
 else
 
+   # The case uses a package that exists but is not enabled: stop now,
+   # rather than with a missing module (or, with a stale .mod, a link error).
+   for name in "${!EXT_DIR[@]}"; do
+      [[ " $EXT_ENABLED " == *" $name "* ]] && continue
+      if grep -qiE "^\s+use\s+${EXT_MODULE[$name]}\b" "$CASENAME.usr"; then
+         echo "ERROR: $CASENAME.usr uses ${EXT_MODULE[$name]} (package '$name'), but it is not enabled."
+         echo "       Add '$name' to neklab.ext in this directory."
+         exit 1
+      fi
+   done
+
    # Output summary of settings
    echo ""
    echo "  compilation script: $0"
    echo "  casename:           $CASENAME"
    echo "  Nek5000 version:    $N_VERSION"
    echo "  neklab version:     $NS_VERSION"
+   if [[ -n "$EXT_ENABLED" ]]; then
+      echo "  packages:           enabled"
+      for name in $EXT_ENABLED; do
+         echo "       - $name"
+      done
+   else
+      echo "  packages:           none"
+   fi
    echo "  preparing compilation with:"
    echo "      compiler:     $(which $FC)"
    echo "      flags:      $FFLAGS"
