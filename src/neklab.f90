@@ -72,6 +72,8 @@
       
       ! Data for nek5000 user-defined forcing function
          public :: get_neklab_forcing, set_neklab_forcing, neklab_forcing
+         public :: get_neklab_source, set_neklab_source, neklab_source
+         public :: add_neklab_forcing_term, add_neklab_source_term, remove_neklab_term
       
       ! Baseflow computation
          public :: newton_fixed_point_iteration
