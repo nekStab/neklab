@@ -33,7 +33,7 @@
          implicit none
          include "SIZE"
          include "TOTAL"
-         character(len=*), parameter :: this_submodule = 'neklab_snapshots'
+         character(len=*), parameter :: this_submodule = 'snapshots_trajectory'
          integer, parameter :: lbuf_min = 4
          integer, parameter :: cap_init = 64
          integer, parameter :: file_magic = 20261217

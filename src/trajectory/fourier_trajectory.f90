@@ -41,7 +41,7 @@
          implicit none
          include "SIZE"
          include "TOTAL"
-         character(len=*), parameter :: this_submodule = 'neklab_fourier'
+         character(len=*), parameter :: this_submodule = 'fourier_trajectory'
          real(dp), parameter :: twopi = 8.0_dp*atan(1.0_dp)
          integer, parameter :: nwin = 5
       !! Samples kept while sampling: i-4 .. i.
