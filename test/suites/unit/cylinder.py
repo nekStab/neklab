@@ -65,11 +65,29 @@ class CylinderRestartStorage(CylinderUnitTest):
    """
    folder = "cylinder_restart_storage"
    par = {
-      "GENERAL":  {"endTime": 1.0},
       "PRESSURE": {"residualProj": "yes"},
       "VELOCITY": {"residualProj": "no"},
    }
    checks = [
       "restart.off_error_order_dt",
       "restart.on_independent_of_nsplit",
+   ]
+
+class CylinderLNSexptA(CylinderUnitTest):
+   """Assembled LNS operator A = P L P and its Krylov exponential, on BF.fld.
+ 
+   Linop axioms of LNS_linop and LNS_exptA_linop, the adjoint identity, 
+   then exp(tau A) x and exp(tau A+) x by kexpm against Nek's
+   time-stepper (exptA_linop) for tau = 0.1 at dt and dt/2.
+   """
+   folder = "cylinder_LNSexptA"
+   par = {
+      "GENERAL":  {"endTime": 0.1},
+   }
+   checks = [
+      *linop("LNS_linop.axioms"),
+      *linop("LNS_exptA_linop.axioms"),
+      "LNS_exptA.direct_order_dt",
+      "LNS_exptA.matches_nek_direct",
+      "LNS_exptA.matches_nek_adjoint",
    ]
