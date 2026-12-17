@@ -169,7 +169,7 @@
          real(dp), allocatable :: w1(:), w2(:), w3(:), dv1(:), dv2(:), dv3(:)
          real(dp), allocatable :: pcorr(:)
          real(dp) :: p21_save, tolps_save, tolpdf_save
-         integer :: n1, n2, ifield_save
+         integer :: n1, n2, ifield_save, istep_save
 
          if (ifsplit) call nek_stop_error('lns_project_div_free needs PN-PN-2.', this_module, this_procedure)
          n1 = lx1*ly1*lz1*nelv
@@ -193,8 +193,7 @@
          call ortho(pcorr)
 
       ! E p = -D u with Nek's preconditioned solver; tolerance set for this solve only.
-      ! NOTE: some Nek versions loosen the pressure tolerance at istep = 0; check
-      ! ||D P u|| in the unit test (T1b) when calling from the istep == 0 block.
+      ! We pretend to be at step 1 so GMRES does not loosen the tolerance...
          p21_save = param(21)
          tolps_save = tolps
          tolpdf_save = tolpdf
@@ -205,7 +204,10 @@
                tolpdf = abs(ptol)
             end if
          end if
+         istep_save = istep
+         if (istep == 0) istep = 1
          call esolver(pcorr, h1, h2, h2inv, 1)
+         istep = istep_save
          param(21) = p21_save
          tolps = tolps_save
          tolpdf = tolpdf_save
@@ -241,8 +243,11 @@
       !! Dealiased (convect_new) with an explicit convecting field: does not
       !! depend on vx/vy/vz, ifpert or the cached vxd.
          real(dp), allocatable :: tx(:), ty(:), tz(:), gx(:), gy(:), gz(:)
+         real(dp) :: un
          logical :: transpose
-         integer :: n
+         integer :: n, iel, iface, ia, ix, iy, iz, idx
+         integer :: kx1, kx2, ky1, ky2, kz1, kz2
+         character(len=3) :: cb
          transpose = optval(trans, .false.)
          n = lx1*ly1*lz1*nelv
          allocate (tx(lv), ty(lv), tz(lv), source=0.0_dp)
@@ -260,7 +265,7 @@
             call convect_new(ty, by, .false., ux, uy, uz, .false.)
             if (if3d) call convect_new(tz, bz, .false., ux, uy, uz, .false.)
          else
-      ! -B (U.grad) u + B (grad U)^T u,   ((grad U)^T u)_i = sum_j u_j d_i U_j
+      ! -B (U.grad) u + B (grad U)^T u + Gamma u,  ((grad U)^T u)_i = sum_j u_j d_i U_j
             call chsign(fx, n)
             call chsign(fy, n)
             call chsign(fz, n)
@@ -282,6 +287,33 @@
             call col2(tx, bm1, n)
             call col2(ty, bm1, n)
             if (if3d) call col2(tz, bm1, n)
+
+      ! + Gamma u: boundary term of the integration by parts on O/o/ON/on faces,
+      ! Gamma = int_face (U.n) phi_i phi_j. lns_apply subtracts this operator, so
+      ! the adjoint gets -(U.n) u at the outflow: the Robin condition of Nek's
+      ! adjoint solver (bc_out_adj in perturb.f, added there to h2).
+            do iel = 1, nelv
+            do iface = 1, 2*ldim
+               cb = cbc(iface, iel, 1)
+               if (cb == 'O  ' .or. cb == 'o  ' .or. cb == 'ON ' .or. cb == 'on ') then
+                  call facind(kx1, kx2, ky1, ky2, kz1, kz2, lx1, ly1, lz1, iface)
+                  ia = 0
+                  do iz = kz1, kz2
+                  do iy = ky1, ky2
+                  do ix = kx1, kx2
+                     ia  = ia + 1
+                     idx = ix + lx1*(iy-1) + lx1*ly1*(iz-1) + lxyz*(iel-1)
+                     un  = unx(ia,1,iface,iel)*bx(idx) + uny(ia,1,iface,iel)*by(idx)
+                     if (if3d) un = un + unz(ia,1,iface,iel)*bz(idx)
+                     tx(idx) = tx(idx) + area(ia,1,iface,iel)*un*ux(idx)
+                     ty(idx) = ty(idx) + area(ia,1,iface,iel)*un*uy(idx)
+                     if (if3d) tz(idx) = tz(idx) + area(ia,1,iface,iel)*un*uz(idx)
+                  end do
+                  end do
+                  end do
+               end if
+            end do
+            end do
          end if
          call opadd2(fx, fy, fz, tx, ty, tz)
          if (.not. if3d) fz = 0.0_dp

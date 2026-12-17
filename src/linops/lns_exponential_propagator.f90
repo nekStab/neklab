@@ -1,6 +1,5 @@
-      submodule(neklab_linops) lns_exponential
-      !! exp(tau A) b with A = P L P (lns_operator.f90), evaluated with
-      !! LightKrylov's sub-stepped Krylov exponential (kexpm_substep).
+      submodule(neklab_linops) lns_exponential_propagator
+      !! exp(tau A) b with A = P L P (lns_operator.f90)
       !!
       !! The input is projected before the exponential is applied.
          implicit none
@@ -78,7 +77,7 @@
          character(len=*), parameter :: this_procedure = 'apply_LNS_exptA'
          type(nek_dvector) :: vin
          real(kind=dp) :: tol_k
-         integer :: info_k, istep_save
+         integer :: info_k
 
          if (.not. self%lns%opts%is_set) call nek_stop_error('Operator used uninitialized.', this_module, this_procedure)
 
@@ -88,11 +87,6 @@
          class default
             call type_error('vec_in','nek_dvector','IN',this_module, this_procedure)
          end select
-
-      ! Nek's GMRES pressure solver loosens its tolerance to 1e-4 at istep == 0
-      ! (e.g. when called from the istep == 0 block of userchk).
-         istep_save = istep
-         if (istep == 0) istep = 1
 
       ! Homogeneous Dirichlet mask, then divergence-free projection.
          call opmask(vin%vx, vin%vy, vin%vz)
@@ -109,9 +103,8 @@
      &                         meta=self%meta_dir, work=self%work)
          end if
 
-         istep = istep_save
          call vin%free()
          if (info_k < 0) call nek_stop_error('kexpm_substep did not converge.', this_module, this_procedure)
          end subroutine apply_LNS_exptA
 
-      end submodule lns_exponential
+      end submodule lns_exponential_propagator
