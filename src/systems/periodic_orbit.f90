@@ -1,4 +1,6 @@
       submodule(neklab_systems) periodic_orbit
+      !! Periodic orbits: residual F(X) = Phi_T(X) - X with a phase condition,
+      !! and its bordered Jacobian.
          implicit none
       contains
          module procedure init_nek_upo_system
@@ -16,32 +18,39 @@
             call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
             call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p,
      &                      newton_tol_factor)
+            ! time step of the nonlinear run: the .par decides (param(12) > 0: variable), first init only
+            call set_option('variable dt', opts%variable_dt, param(12) > 0.0_dp, SRC_PAR, m, p, variable_dt)
+            call set_option('n_land', opts%n_land, bf_n_land_default, SRC_DEFAULT, m, p, n_land)
 
-            ! base flow of the linearised runs (the mode goes back to BF_COSOLVE when omitted)
-            call set_option('baseflow mode', opts%baseflow_mode, BF_COSOLVE, SRC_DEFAULT, m, p,
-     &                      baseflow_mode, keep=.false.)
-            call set_option('fourier_kmax', opts%fourier_kmax, 32, SRC_DEFAULT, m, p, fourier_kmax)
-            call set_option('fourier_tol', opts%fourier_tol, 1.0e-8_dp, SRC_DEFAULT, m, p, fourier_tol)
-            call set_option('fourier_stride', opts%fourier_stride, 1, SRC_DEFAULT, m, p, fourier_stride)
-
-            if (opts%baseflow_mode /= BF_COSOLVE .and. opts%baseflow_mode /= BF_FOURIER) then
-               write(msg,'(A,I0)') 'Unknown baseflow_mode ', opts%baseflow_mode
+            ! base flow of the linearised runs (the mode goes back to BF_SNAPSHOT when omitted)
+            call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)
+            if (opts%baseflow_mode /= BF_SNAPSHOT .and. opts%baseflow_mode /= BF_FOURIER) then
+               write(msg,'(A,I0,A)') 'Unknown baseflow_mode ', opts%baseflow_mode, ' (BF_SNAPSHOT or BF_FOURIER).'
                call nek_stop_error(msg, m, p)
             end if
-            if (opts%baseflow_mode == BF_FOURIER .and. ifheat) call nek_stop_error(
-     &         'baseflow_mode = BF_FOURIER does not support temperature yet.', m, p)
+            call set_option('bf memory budget [MB]', opts%bf_mem_budget_mb, bf_mem_budget_mb_default, SRC_DEFAULT, m, p, bf_mem_budget_mb)
+            if (opts%baseflow_mode == BF_SNAPSHOT) then
+               call set_option('bf disk limit [GB]', opts%bf_disk_max_gb, bf_disk_max_gb_default, SRC_DEFAULT, m, p, bf_disk_max_gb)
+               call set_option('ignore disk limit', opts%bf_ignore_disk_limit, .false., SRC_DEFAULT, m, p, bf_ignore_disk_limit)
+            else
+               call set_option('fourier_kmax', opts%fourier_kmax, bf_fourier_kmax_default, SRC_DEFAULT, m, p, fourier_kmax)
+               call set_option('fourier_tol', opts%fourier_tol, bf_fourier_tol_default, SRC_DEFAULT, m, p, fourier_tol)
+            end if
+            if (present(fourier_stride)) call nek_log_warning('fourier_stride is ignored: the Fourier storage uses every step.', m, p)
 
             call set_option('outpost_BF', opts%outpost_BF, .false., SRC_DEFAULT, m, p, outpost_BF)
             call set_option('verbose', opts%verbose, .false., SRC_DEFAULT, m, p, verbose)
 
+            ! the storage is (re)built at the next residual evaluation
+            opts%bf_stamp = opts%bf_stamp + 1
             opts%is_set = .true.
          end associate
-         ! Phase reference and Fourier modes of an earlier system are not valid any more
+         ! Phase reference and trajectory of an earlier system are not valid any more
          if (allocated(self%jacobian)) then
             select type (jac => self%jacobian)
             type is (nek_upo_jacobian)
                call clear_phase_reference(jac)
-               call jac%bf%clear()
+               if (allocated(jac%bf)) call jac%bf%clear()
             end select
          end if
          call nek_log_message("Phase reference cleared (set at next call of eval)", this_module, this_procedure)
@@ -58,9 +67,15 @@
          end procedure
 
          module procedure outpost_fourier_upo
+      !! Write the recorded base flow: the Fourier modes (BF_FOURIER) or the time
+      !! grid (BF_SNAPSHOT).
             character(len=*), parameter :: this_procedure = 'outpost_fourier_upo'
             select type (jac => self%jacobian)
             type is (nek_upo_jacobian)
+               if (.not. allocated(jac%bf)) then
+                  call nek_log_warning('No base flow recorded yet.', this_module, this_procedure)
+                  return
+               end if
                call jac%bf%outpost(prefix)
             class default
                call type_error('self%jacobian','nek_upo_jacobian','IN', this_module, this_procedure)
@@ -71,7 +86,8 @@
          character(len=*), parameter :: this_procedure = 'nonlinear_map_UPO'
          character(len=128) :: msg
          real(dp) :: ptol, vtol
-         logical :: store_bf
+         integer :: nest
+         procedure(nek_stepper) :: nek_advance
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
          select type (vec_in)
          type is (nek_ext_dvector)
@@ -82,13 +98,14 @@
 
                ptol = max(self%opts%ptol_min_par, atol * self%opts%newton_tol_factor)
                vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
-               store_bf = self%opts%baseflow_mode == BF_FOURIER
+               call setup_trajectory(jac, self%opts)
 
       ! Set the initial condition for the nonlinear solver.
                call vec2nek(vx, vy, vz, pr, t, vec_in)
 
       ! Set appropriate tolerances and Nek status.
                call setup_nonlinear_solver(recompute_dt = self%opts%recompute_dt,
+     &                                     variable_dt  = self%opts%variable_dt,
      &                                     endtime      = vec_in%T,
      &                                     cfl_limit    = self%opts%cfl_limit,
      &                                     ptol         = ptol,
@@ -96,35 +113,22 @@
                write (msg, '(A,F9.6)') 'Current period estimate, T = ', vec_in%T
                call nek_log_message(msg, this_module, this_procedure)
 
-      ! Prepare the Fourier accumulators (BF_FOURIER)
-               if (store_bf) then
-                  call jac%bf%init(kmax   = self%opts%fourier_kmax,
-     &                             period = vec_in%T,
-     &                             dt_    = dt,
-     &                             nsteps_= nsteps,
-     &                             stride = self%opts%fourier_stride,
-     &                             tol    = self%opts%fourier_tol)
+      ! Integrate one period and record it.
+               if (param(12) < 0.0_dp) then
+                  nest = nsteps
+               else
+                  nest = ceiling(vec_in%T/dt) + self%opts%n_land
                end if
+               call jac%bf%begin(vec_in%T, nsteps_est=nest)
+               call run_period(vec_in%T, nek_advance, jac%bf, n_land=self%opts%n_land)
 
-      ! Integrate the nonlinear equations forward
-               time = 0.0_dp
-               do istep = 1, nsteps
-
-                  if (store_bf) call jac%bf%accumulate(istep, vx, vy, vz)
-
-                  call nek_advance()
-
-               end do
-
-      ! Copy the final solution to vector.
+      ! Copy the final solution to vector; close the recording.
                call nek2vec(vec_out, vx, vy, vz, pr, t)
+               call jac%bf%finish(vec_in)
+               if (self%opts%outpost_BF) call jac%bf%outpost('fbf')
 
-      ! Finalise the Fourier modes; f(X(T)) for the Jacobian.
-               if (store_bf) then
-                  call jac%bf%finalize(vec_in, vec_out, self%opts%verbose)
-                  if (self%opts%outpost_BF) call jac%bf%outpost('fbf')
-                  call compute_fdot(jac%bf%fdot_end)
-               end if
+      ! f(X(T)) for the border of the Jacobian (vx, vy, vz hold X(T) here).
+               call compute_fdot(jac%fdot_end)
 
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
@@ -147,265 +151,44 @@
          end procedure nonlinear_map_UPO
 
       !=====================================================================
-      !     JACOBIAN: one bordered map for both base-flow modes and both directions
+      !     JACOBIAN: one bordered map, both directions
       !=====================================================================
 
          module procedure jac_direct_map
-            character(len=*), parameter :: this_procedure = 'jac_direct_map'
-            real(dp) :: atol, vtol, ptol
-            integer :: nrst
-            logical :: fourier
-            character(len=128) :: msg
-            type(nek_ext_dvector), allocatable :: fT
-            if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
-            select type (vec_in)
-            type is (nek_ext_dvector)
-               select type (vec_out)
-               type is (nek_ext_dvector)
-
-               fourier = use_fourier(self, .false., this_procedure)
-               nrst = abs(param(27)) - 1
-               atol = param(22)
-               ptol = max(self%opts%ptol_min_par, atol * self%opts%newton_tol_factor)
-               vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
-
-      ! Base flow at t = 0 (for BF_FOURIER only used to compute dt from the CFL
-      ! condition, as in the nonlinear run).
-               call abs_ext_vec2nek(vx, vy, vz, pr, t, self%X)
-
-      ! Ensure correct nek status -> set end time.
-               call setup_linear_solver(solve_baseflow = .not. fourier,
-     &                                  transpose      = .false.,
-     &                                  recompute_dt   = .false.,
-     &                                  endtime        = get_period_abs(self%X),
-     &                                  cfl_limit      = self%opts%cfl_limit,
-     &                                  ptol           = ptol,
-     &                                  vtol           = vtol)
-               if (fourier .and. nsteps /= self%bf%nsteps) then
-                  write(msg,'(2(A,I0))') 'nsteps mismatch between nonlinear sample and linear run!', self%bf%nsteps,' / ', nsteps
-                  call nek_log_warning(msg, this_module, this_procedure)
-               end if
-
-      ! Set the initial condition for the linearized solver.
-               call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
-
-      ! Integrate the linearised equations (+ the base flow if simultaneous).
-               self%bf%in_use   = fourier
-               self%bf%reversed = .false.
-               time = 0.0_dp
-               do istep = 1, nsteps
-
-                  if (fourier) call self%bf%reconstruct(bf_time(self%bf, istep), vx, vy, vz)
-                  call nek_advance()
-
-                  ! Set restart fields if present.
-                  if (istep <= nrst) call self%get_rst(vec_in, istep)
-
-               end do
-
-      ! Copy the final solution to vector.
-               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
-
-      ! Compute restart fields.
-               call self%compute_rst(vec_out, nrst)
-               self%bf%in_use   = .false.
-               self%bf%reversed = .false.
-
-      ! [ M - I ] dx   or   [ M^T - I ] v
-               call vec_out%sub(vec_in)
-
-      ! f(X(T)): stored with the modes, or one step from the end of the
-      ! coupled run (vx, vy, vz hold X(T) here).
-               allocate(fT); call fT%init()
-               if (fourier) then
-                  fT = self%bf%fdot_end
-               else
-                  call compute_fdot(fT)
-               end if
-
-      ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. self%has_phase_ref) then
-                  if (fourier) call nek_stop_error('Phase reference not set.',
-     &               this_module, this_procedure)
-                  call set_phase_reference(self, self%X)
-               end if
-
-      ! Border
-               call vec_out%axpby(vec_in%T, fT, 1.0_dp)
-               vec_out%T = vec_in%dot(self%fref_phase)
-
-      ! Reset tolerances
-               param(22) = atol
-               param(21) = atol * self%opts%p2v_factor
-
-      ! memory management
-               call fT%free(); deallocate(fT)
-
-               class default
-                  call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
-               end select
-            class default
-               call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)
-            end select
+            call upo_jac_map(self, vec_in, vec_out, trans=.false., caller='jac_direct_map')
          end procedure jac_direct_map
-      
+
          module procedure jac_adjoint_map
-            character(len=*), parameter :: this_procedure = 'jac_adjoint_map'
-            real(dp) :: atol, vtol, ptol
-            integer :: nrst
-            logical :: fourier
-            type(nek_ext_dvector), allocatable :: fT
-            character(len=128) :: msg
-            if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, this_procedure)
-            select type (vec_in)
-            type is (nek_ext_dvector)
-               select type (vec_out)
-               type is (nek_ext_dvector)
-
-               fourier = use_fourier(self, .true., this_procedure)
-               nrst = abs(param(27)) - 1
-               atol = param(22)
-               ptol = max(self%opts%ptol_min_par, atol * self%opts%newton_tol_factor)
-               vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
-
-      ! Base flow at t = 0 (for BF_FOURIER only used to compute dt from the CFL
-      ! condition, as in the nonlinear run).
-               call abs_ext_vec2nek(vx, vy, vz, pr, t, self%X)
-
-      ! Ensure correct nek status -> set end time.
-               call setup_linear_solver(solve_baseflow = .not. fourier,
-     &                                  transpose      = .true.,
-     &                                  recompute_dt   = .false.,
-     &                                  endtime        = get_period_abs(self%X),
-     &                                  cfl_limit      = self%opts%cfl_limit,
-     &                                  ptol           = ptol,
-     &                                  vtol           = vtol)
-               if (fourier .and. nsteps /= self%bf%nsteps) then
-                  write(msg,'(2(A,I0))') 'nsteps mismatch between nonlinear sample and linear run!', self%bf%nsteps,' / ', nsteps
-                  call nek_log_warning(msg, this_module, this_procedure)
-               end if
-
-      ! Set the initial condition for the linearized solver.
-               call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
-
-      ! Integrate the linearised equations (+ the base flow if simultaneous).
-               self%bf%in_use   = fourier
-               self%bf%reversed = fourier
-               time = 0.0_dp
-               do istep = 1, nsteps
-
-                  if (fourier) call self%bf%reconstruct(bf_time(self%bf, istep), vx, vy, vz)
-                  call nek_advance()
-
-                  ! Set restart fields if present.
-                  if (istep <= nrst) call self%get_rst(vec_in, istep)
-
-               end do
-
-      ! Copy the final solution to vector.
-               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
-
-      ! Compute restart fields.
-               call self%compute_rst(vec_out, nrst)
-               self%bf%in_use   = .false.
-               self%bf%reversed = .false.
-
-      ! [ M - I ] dx   or   [ M^T - I ] v
-               call vec_out%sub(vec_in)
-
-      ! f(X(T)): stored with the modes, or one step from the end of the
-      ! coupled run (vx, vy, vz hold X(T) here).
-               allocate(fT); call fT%init()
-               if (fourier) then
-                  fT = self%bf%fdot_end
-               else
-                  call compute_fdot(fT)
-               end if
-
-      ! Phase reference f(x_ref) (normally set by the first residual evaluation)
-               if (.not. self%has_phase_ref) then
-                  if (fourier) call nek_stop_error('Phase reference not set.',
-     &               this_module, this_procedure)
-                  call set_phase_reference(self, self%X)
-               end if
-
-      ! Border
-               call vec_out%axpby(vec_in%T, self%fref_phase, 1.0_dp)
-
-      ! Reset tolerances
-               param(22) = atol
-               param(21) = atol * self%opts%p2v_factor
-
-      ! memory management
-               call fT%free(); deallocate(fT)
-
-               class default
-                  call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
-               end select
-            class default
-               call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)
-            end select
+            call upo_jac_map(self, vec_in, vec_out, trans=.true., caller='jac_adjoint_map')
          end procedure jac_adjoint_map
 
-
          module procedure jac_compute_rst
+      !! The nrst steps after T, for the restart fields of a multistep scheme:
+      !! the replay goes on past N and wraps around the orbit (u(T+s) = u(s)).
             ! internal
             character(len=*), parameter :: this_procedure = 'jac_compute_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
-            type(nek_dvector), allocatable :: bf
             character(len=128) :: msg
-            integer :: irst, itmp
-            real(dp) :: rtmp
-            logical :: fourier
+            integer :: irst, nst
+            procedure(nek_stepper) :: nek_advance
             select type(vec_out)
             type is (nek_ext_dvector)
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
+               if (.not. self%bf%replaying) call nek_stop_error('Restart steps outside a replay.',
+     &            this_module, this_procedure)
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
-               ! With the Fourier base flow, keep the same mode (direct/adjoint)
-               ! and reconstruct the base flow instead of integrating it.
-               fourier = self%bf%in_use
-               ! We don't need to reset the end time but we do it to get a clean logfile
-               itmp = nsteps
-               rtmp = time
-               if (fourier) then
-                  call setup_linear_solver(solve_baseflow = .false.,
-     &                                     transpose      = self%bf%reversed,
-     &                                     endtime        = time + nrst*dt,
-     &                                     silent         = .true.)
-               else
-                  call setup_linear_solver(solve_baseflow = .true.,
-     &                                     endtime        = time + nrst*dt,
-     &                                     silent         = .true.)
-               end if
-               nsteps = itmp
-               allocate(bf, vec_rst); 
-               call bf%init(); call vec_rst%init()
-               call nek2vec(bf, vx, vy, vz, pr, t)
-               do istep = nsteps + 1, nsteps + nrst
-                  if (fourier) call self%bf%reconstruct(bf_time(self%bf, istep), vx, vy, vz)
+               nst = self%bf%nsteps()
+               allocate(vec_rst); call vec_rst%init()
+               do irst = 1, nrst
+                  istep = nst + irst
+                  call self%bf%install(istep)
                   call nek_advance()
-                  irst = istep - nsteps
                   call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
                   call vec_out%save_rst(vec_rst, irst)
                end do
-               call vec2nek(vx, vy, vz, pr, t, bf)
-               call vec_rst%free(); call bf%free()
-               deallocate(bf, vec_rst)
-               ! Reset iteration count and time
-               istep = itmp
-               time  = rtmp
-               if (fourier) then
-                  call setup_linear_solver(solve_baseflow = .false.,
-     &                                     transpose      = self%bf%reversed,
-     &                                     endtime        = time,
-     &                                     silent         = .true.)
-               else
-                  call setup_linear_solver(solve_baseflow = .true.,
-     &                                     endtime        = time,
-     &                                     silent         = .true.)
-               end if
+               call vec_rst%free(); deallocate(vec_rst)
             class default
                call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
             end select
@@ -414,7 +197,6 @@
          module procedure jac_get_rst
             character(len=*), parameter :: this_procedure = 'jac_get_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
-            character(len=128) :: msg
             select type(vec_in)
             type is (nek_ext_dvector)
                if (vec_in%has_rst_fields()) then
@@ -432,47 +214,140 @@
       !     PRIVATE HELPERS
       !=====================================================================
 
-         logical function use_fourier(self, trans, caller) result(yes)
-         !! Which base flow the linearised run uses.
-         !!    direct:    BF_FOURIER with modes built from self%X; otherwise the
-         !!               base flow is integrated alongside (warning in BF_FOURIER)
-         !!    transpose: always the Fourier modes; stops if there are none for self%X
-            class(nek_upo_jacobian), intent(in) :: self
+         subroutine upo_jac_map(self, vec_in, vec_out, trans, caller)
+         !! Bordered Jacobian of the period-T map (trans = .false.) and its
+         !! transpose (trans = .true.), M = monodromy operator along X(t):
+         !!
+         !!    direct     [ M - I      f(X(T)) ] [dx]      transpose  [ M^T - I    f(x_ref) ] [v]
+         !!               [ f(x_ref)^T    0    ] [dT]                 [ f(X(T))^T     0     ] [s]
+         !!
+         !! The base flow and the time steps are replayed from the recording of
+         !! the last residual evaluation, which must be that of self%X.
+            class(nek_upo_jacobian), intent(inout) :: self
+            class(abstract_vector_rdp), intent(in) :: vec_in
+            class(abstract_vector_rdp), intent(inout) :: vec_out
             logical, intent(in) :: trans
             character(len=*), intent(in) :: caller
-            if (trans) then
-               if (self%opts%baseflow_mode /= BF_FOURIER) call nek_stop_error(
-     &            'The adjoint of the period map needs the base flow backwards in '//
-     &            'time: use baseflow_mode = BF_FOURIER.', this_module, caller)
-               if (.not. self%bf%matches(self%X)) call nek_stop_error(
-     &            'No Fourier base flow for jacobian%X: evaluate the system at X '//
-     &            'before calling rmatvec.', this_module, caller)
-               yes = .true.
-               return
+            ! internal
+            real(dp) :: atol, vtol, ptol
+            integer :: nrst, nst
+            procedure(nek_stepper) :: nek_advance
+            if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, caller)
+            select type (vec_in)
+            type is (nek_ext_dvector)
+               select type (vec_out)
+               type is (nek_ext_dvector)
+
+               call require_trajectory(self, caller)
+               if (.not. self%has_phase_ref) call nek_stop_error('Phase reference not set: evaluate '//
+     &            'the system before using the Jacobian.', this_module, caller)
+               nrst = abs(param(27)) - 1
+               atol = param(22)
+               ptol = max(self%opts%ptol_min_par, atol * self%opts%newton_tol_factor)
+               vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
+               nst = self%bf%nsteps()
+
+      ! Base flow of the first step: sizes the solver setup (CFL). The time
+      ! steps themselves are forced by install at every step.
+               call self%bf%replay_start(reverse=trans)
+               call self%bf%install(1)
+               call setup_linear_solver(solve_baseflow = .false.,
+     &                                  transpose      = trans,
+     &                                  variable_dt    = .true.,
+     &                                  endtime        = self%bf%get_period(),
+     &                                  cfl_limit      = self%opts%cfl_limit,
+     &                                  ptol           = ptol,
+     &                                  vtol           = vtol)
+
+      ! Set the initial condition for the linearized solver.
+               call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
+
+      ! Integrate the linearised equations along the recorded trajectory.
+               time = 0.0_dp
+               do istep = 1, nst
+                  call self%bf%install(istep)
+                  call nek_advance()
+                  ! Set restart fields if present.
+                  if (istep <= nrst) call self%get_rst(vec_in, istep)
+               end do
+
+      ! Copy the final solution to vector.
+               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
+
+      ! Compute restart fields (continues the replay past T), end the replay.
+               call self%compute_rst(vec_out, nrst)
+               call self%bf%replay_end()
+
+      ! [ M - I ] dx   or   [ M^T - I ] v
+               call vec_out%sub(vec_in)
+
+      ! Border
+               if (trans) then
+                  call vec_out%axpby(vec_in%T, self%fref_phase, 1.0_dp)
+                  vec_out%T = vec_in%dot(self%fdot_end)
+               else
+                  call vec_out%axpby(vec_in%T, self%fdot_end, 1.0_dp)
+                  vec_out%T = vec_in%dot(self%fref_phase)
+               end if
+
+      ! Reset tolerances
+               param(22) = atol
+               param(21) = atol * self%opts%p2v_factor
+
+               class default
+                  call type_error('vec_out','nek_ext_dvector','OUT',this_module, caller)
+               end select
+            class default
+               call type_error('vec_in','nek_ext_dvector','IN',this_module, caller)
+            end select
+         end subroutine upo_jac_map
+
+         subroutine setup_trajectory(jac, opts)
+         !! Build the base-flow storage the settings ask for, unless it is
+         !! already there (same opts%bf_stamp). Temperature is recorded with the
+         !! velocity when it is solved.
+            class(nek_upo_jacobian), intent(inout) :: jac
+            type(nek_system_settings), intent(in) :: opts
+            integer, allocatable :: scalars(:)
+            if (allocated(jac%bf)) then
+               if (jac%bf_stamp == opts%bf_stamp) return
+               call jac%bf%clear()
+               deallocate(jac%bf)
             end if
-            yes = .false.
-            if (self%opts%baseflow_mode /= BF_FOURIER) return
-            yes = self%bf%matches(self%X)
-            if (.not. yes) call nek_log_warning('Fourier base flow does not belong to '//
-     &         'jacobian%X (no eval at X yet?): integrating the base flow instead.',
-     &         this_module, caller)
-         end function use_fourier
-
-
-         real(dp) function bf_time(bf, istep_) result(tb)
-         !! Time of the base flow used by the linearised step istep_.
-         !! In nek_advance with ifbase the base flow is advanced BEFORE the
-         !! perturbation, so step n of the simultaneous run sees u(n dt):
-         !! the direct run uses the same. The adjoint step n is the transpose
-         !! of the direct step N-n+1: it uses u((N-n+1) dt) = u(T - (n-1) dt).
-            type(nek_fourier_baseflow), intent(in) :: bf
-            integer, intent(in) :: istep_
-            if (bf%reversed) then
-               tb = bf%period - (istep_ - 1)*dt
+            if (ifheat) then
+               scalars = [1]
             else
-               tb = istep_*dt
+               allocate(scalars(0))
             end if
-         end function bf_time
+            select case (opts%baseflow_mode)
+            case (BF_FOURIER)
+               allocate(nek_fourier_trajectory :: jac%bf)
+            case default
+               allocate(nek_snapshot_trajectory :: jac%bf)
+            end select
+            select type (bf => jac%bf)
+            type is (nek_fourier_trajectory)
+               call bf%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, scalars=scalars,
+     &                      mem_budget_mb=opts%bf_mem_budget_mb, verbose=opts%verbose)
+            type is (nek_snapshot_trajectory)
+               call bf%init(scalars=scalars, mem_budget_mb=opts%bf_mem_budget_mb,
+     &                      disk_max_gb=opts%bf_disk_max_gb, ignore_disk_limit=opts%bf_ignore_disk_limit)
+            end select
+            jac%bf_stamp = opts%bf_stamp
+            call jac%fdot_end%init()
+         end subroutine setup_trajectory
+
+         subroutine require_trajectory(jac, caller)
+         !! Stop unless the recorded trajectory belongs to jac%X (and its period).
+            class(nek_upo_jacobian), intent(in) :: jac
+            character(len=*), intent(in) :: caller
+            logical :: ok
+            ok = allocated(jac%bf)
+            if (ok) ok = jac%bf%matches(jac%X, get_period_abs(jac%X))
+            if (.not. ok) call nek_stop_error('No recorded trajectory for jacobian%X: call '//
+     &         'sys%eval(X, ...) once before using the Jacobian (Newton does this itself).',
+     &         this_module, caller)
+         end subroutine require_trajectory
 
          subroutine set_phase_reference(jac, x)
          ! Store x_ref and f(x_ref) in the Jacobian for the phase condition.

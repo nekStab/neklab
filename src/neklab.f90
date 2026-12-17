@@ -15,6 +15,10 @@
       !! --> Data interface for the user defined forcing
          use neklab_linops
       !! --> Definitions of the abstract linops in the Nek framework.
+         use neklab_trajectory
+         use neklab_snapshots
+         use neklab_fourier
+      !! --> Definitions of the abstract trajectory in the Nek framework.
          use neklab_systems
       !! --> Definitions of the abstract systems in the Nek framework.
          use neklab_otd
@@ -67,13 +71,16 @@
          public :: nek_system, nek_jacobian
          public :: nek_temp_system, nek_temp_jacobian
          public :: nek_upo_system, nek_upo_jacobian
-         public :: BF_COSOLVE, BF_FOURIER
       
       ! Data for nek5000 user-defined forcing function
          public :: get_neklab_forcing, set_neklab_forcing, neklab_forcing
       
       ! Baseflow computation
          public :: newton_fixed_point_iteration
+      ! Periodic orbit computations
+         public :: BF_SNAPSHOT, BF_FOURIER
+         public :: nek_trajectory, nek_snapshot_trajectory, nek_fourier_trajectory
+         public :: nek_time_grid, nek_field_set, run_period
       
       ! Stability analysis exports.
          public :: linear_stability_analysis_fixed_point
