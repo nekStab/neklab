@@ -23,8 +23,6 @@
          use neklab_utils
          use neklab_nek_setup
          use neklab_trajectory
-         use neklab_snapshots
-         use neklab_fourier
          implicit none
          include "SIZE"
          include "TOTAL"

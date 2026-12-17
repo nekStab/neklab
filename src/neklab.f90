@@ -16,8 +16,6 @@
          use neklab_linops
       !! --> Definitions of the abstract linops in the Nek framework.
          use neklab_trajectory
-         use neklab_snapshots
-         use neklab_fourier
       !! --> Definitions of the abstract trajectory in the Nek framework.
          use neklab_systems
       !! --> Definitions of the abstract systems in the Nek framework.

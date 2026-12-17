@@ -1,4 +1,4 @@
-submodule(neklab_trajectory) fourier_trajectory
+      submodule(neklab_trajectory) fourier_trajectory
       !! Fourier storage of a recorded trajectory: a truncated series instead of
       !! the states, on any time grid (fixed or variable dt).
       !!
