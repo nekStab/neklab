@@ -1,4 +1,4 @@
-      module neklab_snapshots
+      submodule(neklab_trajectory) snapshot_trajectory
       !! Snapshot storage of a recorded trajectory: every state, exact.
       !!
       !! MEMORY. The states live in one buffer of at most lbuf states, lbuf set
@@ -28,57 +28,15 @@
       !! the trajectory per matvec. The adjoint starts with the last chunk,
       !! which is the one left in memory by the recording.
          use stdlib_optval, only: optval
-         use LightKrylov, only: dp
          use neklab_nek_setup, only: nek_log_message, nek_log_information,
      &                               nek_log_warning, nek_log_debug, nek_stop_error
-         use neklab_trajectory
          implicit none
          include "SIZE"
          include "TOTAL"
-         private
-         character(len=*), parameter, private :: this_module = 'neklab_snapshots'
-
-         real(dp), parameter, public :: bf_disk_max_gb_default = 100.0_dp
-      !! Default limit on the scratch files of one recording, all ranks [GB].
-         integer, parameter, private :: lbuf_min = 4
-         integer, parameter, private :: cap_init = 64
-         integer, parameter, private :: file_magic = 20261217
-
-         type, extends(nek_trajectory), public :: nek_snapshot_trajectory
-            integer :: lbuf = 0
-      !! States per chunk (memory budget).
-            integer :: ichunk = 0
-      !! Chunk held in buf (0: none).
-            integer :: nres = 0
-      !! States held in buf.
-            integer :: nchunk = 0
-      !! Chunks of the current recording.
-            integer :: nwritten = 0
-      !! Highest chunk index on disk.
-            integer :: nsteps_est = 0
-            real(dp) :: ntot_glob = 0.0_dp
-      !! Length of one state summed over all ranks.
-            real(dp) :: written_gb = 0.0_dp
-      !! Written by the current recording, all ranks.
-            real(dp) :: disk_max_gb = bf_disk_max_gb_default
-            logical :: ignore_disk_limit = .false.
-            logical :: spill_logged = .false.
-            character(len=128) :: stem = 'bf'
-            character(len=256) :: scratch_dir = '.'
-            real(dp), allocatable :: buf(:, :)
-         contains
-            procedure, pass(self), public :: init => snap_init
-            procedure, pass(self), public :: rec_init => snap_rec_init
-            procedure, pass(self), public :: rec_sample => snap_rec_sample
-            procedure, pass(self), public :: rec_close => snap_rec_close
-            procedure, pass(self), public :: state_at => snap_state_at
-            procedure, pass(self), public :: release => snap_release
-            procedure, pass(self), public :: outpost => snap_outpost
-            procedure, pass(self), public :: chunk_of => snap_chunk_of
-            procedure, pass(self), public :: slot_of => snap_slot_of
-            procedure, pass(self), public :: chunk_file => snap_chunk_file
-            procedure, pass(self), public :: disk_gb => snap_disk_gb
-         end type nek_snapshot_trajectory
+         character(len=*), parameter :: this_submodule = 'neklab_snapshots'
+         integer, parameter :: lbuf_min = 4
+         integer, parameter :: cap_init = 64
+         integer, parameter :: file_magic = 20261217
 
       contains
 
@@ -86,7 +44,7 @@
       !     CONFIGURATION
       !====================================================================
 
-         subroutine snap_init(self, scalars, mem_budget_mb, disk_max_gb, ignore_disk_limit,
+         module subroutine snap_init(self, scalars, mem_budget_mb, disk_max_gb, ignore_disk_limit,
      &                        scratch_dir, stem)
       !! Call once the mesh is set up.
             class(nek_snapshot_trajectory), intent(inout) :: self
@@ -125,28 +83,28 @@
 
             write (msg, '(A,I0,A,A,A)') '   chunk: ', self%lbuf, ' states; scratch: ',
      &         trim(self%scratch_dir)//'/'//trim(self%stem), '.c*.r*'
-            call nek_log_message(msg, this_module, this_procedure)
+            call nek_log_message(msg, this_submodule, this_procedure)
             if (self%ignore_disk_limit) then
-               call nek_log_message('   disk limit: ignored', this_module, this_procedure)
+               call nek_log_message('   disk limit: ignored', this_submodule, this_procedure)
             else
                write (msg, '(A,F10.1,A)') '   disk limit: ', self%disk_max_gb, ' GB (all ranks)'
-               call nek_log_message(msg, this_module, this_procedure)
+               call nek_log_message(msg, this_submodule, this_procedure)
             end if
          end subroutine snap_init
 
-         integer function snap_chunk_of(self, k) result(c)
+         integer module function snap_chunk_of(self, k) result(c)
             class(nek_snapshot_trajectory), intent(in) :: self
             integer, intent(in) :: k
             c = (k - 1)/self%lbuf + 1
          end function snap_chunk_of
 
-         integer function snap_slot_of(self, k) result(j)
+         integer module function snap_slot_of(self, k) result(j)
             class(nek_snapshot_trajectory), intent(in) :: self
             integer, intent(in) :: k
             j = k - (self%chunk_of(k) - 1)*self%lbuf
          end function snap_slot_of
 
-         function snap_chunk_file(self, c) result(fname)
+         module function snap_chunk_file(self, c) result(fname)
       !! Scratch file of chunk c on this rank.
             class(nek_snapshot_trajectory), intent(in) :: self
             integer, intent(in) :: c
@@ -155,7 +113,7 @@
      &         '.c', c, '.r', nid
          end function snap_chunk_file
 
-         real(dp) function snap_disk_gb(self, nst) result(gb)
+         real(dp) module function snap_disk_gb(self, nst) result(gb)
       !! Size of nst states, all ranks [GB].
             class(nek_snapshot_trajectory), intent(in) :: self
             integer, intent(in) :: nst
@@ -166,7 +124,7 @@
       !     RECORDING
       !====================================================================
 
-         subroutine snap_rec_init(self, nsteps_est)
+         module subroutine snap_rec_init(self, nsteps_est)
             class(nek_snapshot_trajectory), intent(inout) :: self
             integer, intent(in) :: nsteps_est
       ! internal
@@ -176,7 +134,7 @@
             real(dp) :: need
 
             if (self%lbuf < 1) call nek_stop_error('Snapshot storage used before its init.',
-     &         this_module, this_procedure)
+     &         this_submodule, this_procedure)
             call delete_files(self)
             self%nsteps_est = nsteps_est
             self%ichunk = 1
@@ -200,12 +158,12 @@
                need = self%disk_gb(nsteps_est + 1)
                write (msg, '(A,I0,A,I0,A,F10.2,A)') 'Expected ', nsteps_est + 1, ' states > ',
      &            self%lbuf, ' in memory: about ', need, ' GB of scratch files (all ranks).'
-               call nek_log_information(msg, this_module, this_procedure)
+               call nek_log_information(msg, this_submodule, this_procedure)
                call check_disk(self, need, 'expected')
             end if
          end subroutine snap_rec_init
 
-         subroutine snap_rec_sample(self, k, tk, state)
+         module subroutine snap_rec_sample(self, k, tk, state)
             class(nek_snapshot_trajectory), intent(inout) :: self
             integer, intent(in) :: k
             real(dp), intent(in) :: tk
@@ -232,7 +190,7 @@
             self%nchunk = c
          end subroutine snap_rec_sample
 
-         subroutine snap_rec_close(self)
+         module subroutine snap_rec_close(self)
       !! With more than one chunk, write the last one too, so that every chunk
       !! can be read back; it stays resident.
             class(nek_snapshot_trajectory), intent(inout) :: self
@@ -241,14 +199,14 @@
             if (self%nchunk > 1) call write_chunk(self)
             write (msg, '(A,I0,A,I0,A,F10.3,A)') 'Stored ', self%nstates, ' states in ', self%nchunk,
      &         ' chunk(s), ', self%written_gb, ' GB on disk (all ranks).'
-            call nek_log_debug(msg, this_module, this_procedure)
+            call nek_log_debug(msg, this_submodule, this_procedure)
          end subroutine snap_rec_close
 
       !====================================================================
       !     REPLAY
       !====================================================================
 
-         subroutine snap_state_at(self, k, tk, state)
+         module subroutine snap_state_at(self, k, tk, state)
             class(nek_snapshot_trajectory), intent(inout) :: self
             integer, intent(in) :: k
             real(dp), intent(in) :: tk
@@ -263,7 +221,7 @@
       !     HOUSEKEEPING
       !====================================================================
 
-         subroutine snap_release(self)
+         module subroutine snap_release(self)
       !! Free the buffer and delete the scratch files.
             class(nek_snapshot_trajectory), intent(inout) :: self
             call delete_files(self)
@@ -274,18 +232,18 @@
             self%written_gb = 0.0_dp
          end subroutine snap_release
 
-         subroutine snap_outpost(self, prefix)
+         module subroutine snap_outpost(self, prefix)
       !! Writes the time grid (<prefix>_dt.txt). The states themselves are not
       !! written as field files: there is one per time step.
             class(nek_snapshot_trajectory), intent(inout) :: self
             character(len=*), intent(in) :: prefix
             if (.not. self%is_ready) then
-               call nek_log_warning('No trajectory to outpost.', this_module, 'snap_outpost')
+               call nek_log_warning('No trajectory to outpost.', this_submodule, 'snap_outpost')
                return
             end if
             call self%grid%write_file(trim(prefix)//'_dt.txt')
             call nek_log_message('Time grid written to '//trim(prefix)//'_dt.txt',
-     &         this_module, 'snap_outpost')
+     &         this_submodule, 'snap_outpost')
          end subroutine snap_outpost
 
       !====================================================================
@@ -300,10 +258,10 @@
             if (self%ignore_disk_limit .or. gb <= self%disk_max_gb) return
             write (msg, '(A,A,F10.2,A,F10.2,A)') trim(what), ' scratch files: ', gb,
      &         ' GB > disk limit ', self%disk_max_gb, ' GB (all ranks).'
-            call nek_log_message(msg, this_module, 'check_disk')
+            call nek_log_message(msg, this_submodule, 'check_disk')
             call nek_stop_error('The snapshot trajectory does not fit the disk limit. Use '//
      &         'baseflow_mode = BF_FOURIER, raise the memory budget or the disk limit, '//
-     &         'or set the flag that ignores the disk limit.', this_module, 'check_disk')
+     &         'or set the flag that ignores the disk limit.', this_submodule, 'check_disk')
          end subroutine check_disk
 
          subroutine write_chunk(self)
@@ -325,19 +283,19 @@
             end if
             if (iglmax(abs(ios), 1) /= 0) then
                call nek_stop_error('Could not write the scratch file '//trim(fname)//
-     &            ' (or the same file on another rank).', this_module, this_procedure)
+     &            ' (or the same file on another rank).', this_submodule, this_procedure)
             end if
             self%nwritten = max(self%nwritten, self%ichunk)
             self%written_gb = self%written_gb + self%disk_gb(self%nres)
             if (.not. self%spill_logged) then
                write (msg, '(A,I0,A,A)') 'Trajectory exceeds the memory budget: chunks of ',
      &            self%lbuf, ' states go to ', trim(self%scratch_dir)
-               call nek_log_information(msg, this_module, this_procedure)
+               call nek_log_information(msg, this_submodule, this_procedure)
                self%spill_logged = .true.
             end if
             write (msg, '(A,I0,A,I0,A,F10.3,A)') 'Chunk ', self%ichunk, ' written (', self%nres,
      &         ' states), ', self%written_gb, ' GB so far.'
-            call nek_log_debug(msg, this_module, this_procedure)
+            call nek_log_debug(msg, this_submodule, this_procedure)
             call check_disk(self, self%written_gb, 'written')
          end subroutine write_chunk
 
@@ -353,7 +311,7 @@
             integer, external :: iglmax
             if (c < 1 .or. c > self%nwritten) then
                write (msg, '(A,I0,A,I0,A)') 'Chunk ', c, ' is not on disk (', self%nwritten, ' written).'
-               call nek_stop_error(msg, this_module, this_procedure)
+               call nek_stop_error(msg, this_submodule, this_procedure)
             end if
             fname = self%chunk_file(c)
             nres = 0
@@ -371,7 +329,7 @@
             if (iglmax(abs(ios), 1) /= 0) then
                call nek_stop_error('Could not read the scratch file '//trim(fname)//
      &            ' (missing, foreign or truncated, here or on another rank).',
-     &            this_module, this_procedure)
+     &            this_submodule, this_procedure)
             end if
             self%ichunk = c
             self%nres = nres
@@ -388,4 +346,4 @@
             self%nwritten = 0
          end subroutine delete_files
 
-      end module neklab_snapshots
+      end submodule snapshot_trajectory

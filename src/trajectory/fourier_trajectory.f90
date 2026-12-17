@@ -1,4 +1,4 @@
-      module neklab_fourier
+submodule(neklab_trajectory) fourier_trajectory
       !! Fourier storage of a recorded trajectory: a truncated series instead of
       !! the states, on any time grid (fixed or variable dt).
       !!
@@ -35,20 +35,13 @@
       !! MEMORY: 2 (kmax+1) states for the coefficients, plus 11 states while
       !! sampling. init stops if that exceeds the memory budget.
          use stdlib_optval, only: optval
-         use LightKrylov, only: dp
          use neklab_nek_setup, only: nek_log_message, nek_log_information,
      &                               nek_log_warning, nek_log_debug, nek_stop_error,
      &                               set_fldindex
-         use neklab_trajectory
          implicit none
          include "SIZE"
          include "TOTAL"
-         private
-         character(len=*), parameter, private :: this_module = 'neklab_fourier'
-
-         integer, parameter, public :: bf_fourier_kmax_default = 32
-         real(dp), parameter, public :: bf_fourier_tol_default = 1.0e-8_dp
-
+         character(len=*), parameter :: this_submodule = 'neklab_fourier'
          real(dp), parameter :: twopi = 8.0_dp*atan(1.0_dp)
          integer, parameter :: nwin = 5
       !! Samples kept while sampling: i-4 .. i.
@@ -66,57 +59,13 @@
      &                0.3137066458778873_dp,  0.3626837833783620_dp,  0.3626837833783620_dp,
      &                0.3137066458778873_dp,  0.2223810344533745_dp,  0.1012285362903763_dp ]
 
-         type, extends(nek_trajectory), public :: nek_fourier_trajectory
-            integer :: kmax = 0
-      !! Harmonics accumulated.
-            integer :: nk = -1
-      !! Harmonics kept (-1: no series).
-            real(dp) :: tol = bf_fourier_tol_default
-            real(dp) :: err_est = 0.0_dp
-      !! Relative energy of the truncated harmonics (fluctuating part).
-            real(dp) :: quad_err = 0.0_dp
-      !! Estimated relative quadrature error of the coefficients.
-            real(dp) :: ppw = 0.0_dp
-      !! Steps per period of harmonic nk at the largest dt.
-            real(dp) :: omega = 0.0_dp
-            logical :: verbose = .false.
-            real(dp), allocatable :: a(:, :), b(:, :)
-      !! (nloc, 0:kmax), then (nloc, 0:nk).
-            real(dp), allocatable :: drift(:), slope(:)
-            real(dp), allocatable :: energy(:)
-      ! sampling
-            real(dp), allocatable :: win(:, :)
-      !! (nloc, 0:nwin-1): sample i in slot mod(i, nwin).
-            real(dp), allocatable :: wc(:, :), ws(:, :)
-      !! (0:kmax, 0:nwin-1): quadrature weights collected per sample.
-            real(dp), allocatable :: ustart(:, :)
-      !! (nloc, 0:nstart-1): first samples.
-            real(dp), allocatable :: scr(:)
-            real(dp), allocatable :: ra(:), rb(:), qa(:), qb(:)
-            real(dp), allocatable :: probe(:)
-      !! s(t_i) = <u_i - u_0, u_i - u_0>, i = 0 .. N.
-            integer :: nlast = -1
-      !! Index of the last sample (0-based).
-         contains
-            procedure, pass(self), public :: init => fourier_init
-            procedure, pass(self), public :: rec_init => fourier_rec_init
-            procedure, pass(self), public :: rec_sample => fourier_rec_sample
-            procedure, pass(self), public :: rec_close => fourier_rec_close
-            procedure, pass(self), public :: state_at => fourier_state_at
-            procedure, pass(self), public :: release => fourier_release
-            procedure, pass(self), public :: outpost => fourier_outpost
-            procedure, pass(self), public :: reconstruct => fourier_reconstruct
-         end type nek_fourier_trajectory
-
-         public :: interval_weights, series_coefficients
-
       contains
 
       !====================================================================
       !     CONFIGURATION
       !====================================================================
 
-         subroutine fourier_init(self, kmax, tol, scalars, mem_budget_mb, verbose)
+         module subroutine fourier_init(self, kmax, tol, scalars, mem_budget_mb, verbose)
       !! Call once the mesh is set up.
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, optional, intent(in) :: kmax
@@ -137,19 +86,19 @@
             self%kmax = optval(kmax, bf_fourier_kmax_default)
             self%tol = optval(tol, bf_fourier_tol_default)
             self%verbose = optval(verbose, .false.)
-            if (self%kmax < 0) call nek_stop_error('kmax must be >= 0.', this_module, this_procedure)
-            if (self%tol <= 0.0_dp) call nek_stop_error('tol must be positive.', this_module, this_procedure)
+            if (self%kmax < 0) call nek_stop_error('kmax must be >= 0.', this_submodule, this_procedure)
+            if (self%tol <= 0.0_dp) call nek_stop_error('tol must be positive.', this_submodule, this_procedure)
 
             need = 2*(self%kmax + 1) + nextra
             write (msg, '(A,I0,A,ES9.2,A,I0,A)') '   kmax = ', self%kmax, ', tol = ', self%tol,
      &         ': ', need, ' states while sampling.'
-            call nek_log_message(msg, this_module, this_procedure)
+            call nek_log_message(msg, this_submodule, this_procedure)
             if (need > self%budget_states()) then
                write (msg, '(A,I0,A,I0,A,I0,A)') 'kmax = ', self%kmax, ' needs ', need,
      &            ' states, the memory budget holds ', self%budget_states(), '.'
-               call nek_log_message(msg, this_module, this_procedure)
+               call nek_log_message(msg, this_submodule, this_procedure)
                call nek_stop_error('The Fourier storage does not fit the memory budget: lower '//
-     &            'fourier_kmax or raise the memory budget.', this_module, this_procedure)
+     &            'fourier_kmax or raise the memory budget.', this_submodule, this_procedure)
             end if
          end subroutine fourier_init
 
@@ -157,14 +106,14 @@
       !     RECORDING
       !====================================================================
 
-         subroutine fourier_rec_init(self, nsteps_est)
+         module subroutine fourier_rec_init(self, nsteps_est)
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, intent(in) :: nsteps_est
             integer :: nloc, km
             nloc = self%fields%nloc
             km = self%kmax
             if (nloc < 1) call nek_stop_error('Fourier storage used before its init.',
-     &         this_module, 'fourier_rec_init')
+     &         this_submodule, 'fourier_rec_init')
             call free_series(self)
             allocate (self%a(nloc, 0:km), self%b(nloc, 0:km))
             allocate (self%win(nloc, 0:nwin - 1), self%ustart(nloc, 0:nstart - 1), self%scr(nloc))
@@ -179,7 +128,7 @@
             self%omega = twopi/self%period
          end subroutine fourier_rec_init
 
-         subroutine fourier_rec_sample(self, k, tk, state)
+         module subroutine fourier_rec_sample(self, k, tk, state)
       !! Sample i = k-1 at t_i: process the interval that now has its stencil,
       !! retire the sample no interval needs any more.
             class(nek_fourier_trajectory), intent(inout) :: self
@@ -192,7 +141,7 @@
             nloc = self%fields%nloc
             i = k - 1
             if (i /= self%nlast + 1) call nek_stop_error('Samples out of order.',
-     &         this_module, 'fourier_rec_sample')
+     &         this_submodule, 'fourier_rec_sample')
             slot = mod(i, nwin)
             self%win(:, slot) = state(1:nloc)
             self%wc(:, slot) = 0.0_dp
@@ -218,7 +167,7 @@
             end if
          end subroutine fourier_rec_sample
 
-         subroutine fourier_rec_close(self)
+         module subroutine fourier_rec_close(self)
       !! Last interval, last samples, normalisation, end jumps, truncation.
             class(nek_fourier_trajectory), intent(inout) :: self
       ! internal
@@ -231,7 +180,7 @@
 
             nn = self%nlast
             if (nn < nstart - 1) call nek_stop_error('The Fourier storage needs at least 4 steps.',
-     &         this_module, this_procedure)
+     &         this_submodule, this_procedure)
             tt = self%period
 
       ! ---- last interval (stencil N-3..N) and the samples still in the window
@@ -300,13 +249,13 @@
                   if (self%energy(self%kmax)/efluc > self%tol) then
                      write (msg, '(A,I0,A,ES10.3,A)') 'Harmonic kmax = ', self%kmax, ' still carries ',
      &                  self%energy(self%kmax)/efluc, ' of the fluctuation (> tol): raise fourier_kmax.'
-                     call nek_log_warning(msg, this_module, this_procedure)
+                     call nek_log_warning(msg, this_submodule, this_procedure)
                   end if
                end if
                if (kcap < self%kmax .and. self%nk == kcap) then
                   write (msg, '(A,I0,A,I0,A)') 'Only ', nn, ' steps: at most ', kcap,
      &               ' harmonics are resolved.'
-                  call nek_log_warning(msg, this_module, this_procedure)
+                  call nek_log_warning(msg, this_submodule, this_procedure)
                end if
             end if
 
@@ -317,7 +266,7 @@
             if (self%nk > 0 .and. self%ppw < ppw_min) then
                write (msg, '(A,I0,A,F6.2,A)') 'Harmonic ', self%nk, ' is resolved by only ', self%ppw,
      &            ' steps per period at the largest dt.'
-               call nek_log_warning(msg, this_module, this_procedure)
+               call nek_log_warning(msg, this_submodule, this_procedure)
             end if
             self%quad_err = probe_error(self, nn, max(kcap, 1))
 
@@ -326,13 +275,13 @@
                e0 = max(efluc, tiny(1.0_dp))
                do k = 1, self%kmax
                   write (msg, '(A,I4,A,ES12.5)') '   k = ', k, '   E_k/E_fluc = ', self%energy(k)/e0
-                  call nek_log_information(msg, this_module, this_procedure)
+                  call nek_log_information(msg, this_submodule, this_procedure)
                end do
             end if
             write (msg, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A,ES9.2)') 'Kept ', self%nk, ' of ', self%kmax,
      &         ' harmonics: truncation ', self%err_est, ', quadrature ', self%quad_err,
      &         ', jump |r|^2/E_0 ', self%fields%energy(self%drift)/max(self%energy(0), tiny(1.0_dp))
-            call nek_log_information(msg, this_module, this_procedure)
+            call nek_log_information(msg, this_submodule, this_procedure)
 
       ! ---- free the sampling storage and the harmonics not kept
             deallocate (self%win, self%wc, self%ws, self%ustart, self%probe)
@@ -348,7 +297,7 @@
       !     REPLAY
       !====================================================================
 
-         subroutine fourier_state_at(self, k, tk, state)
+         module subroutine fourier_state_at(self, k, tk, state)
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, intent(in) :: k
             real(dp), intent(in) :: tk
@@ -356,7 +305,7 @@
             call self%reconstruct(tk, state)
          end subroutine fourier_state_at
 
-         subroutine fourier_reconstruct(self, tr, state)
+         module subroutine fourier_reconstruct(self, tr, state)
       !! u(tr) from the series (any tr: v is periodic, the jump terms are not).
             class(nek_fourier_trajectory), intent(in) :: self
             real(dp), intent(in) :: tr
@@ -364,7 +313,7 @@
             real(dp) :: ramp, q, c, s, tt
             integer :: k, n
             if (self%nk < 0) call nek_stop_error('No Fourier series: nothing recorded.',
-     &         this_module, 'fourier_reconstruct')
+     &         this_submodule, 'fourier_reconstruct')
             n = self%fields%nloc
             tt = self%period
             ramp = tr/tt
@@ -381,7 +330,7 @@
       !     HOUSEKEEPING
       !====================================================================
 
-         subroutine fourier_release(self)
+         module subroutine fourier_release(self)
             class(nek_fourier_trajectory), intent(inout) :: self
             call free_series(self)
             self%nk = -1
@@ -404,7 +353,7 @@
             if (allocated(self%probe)) deallocate (self%probe)
          end subroutine free_series
 
-         subroutine fourier_outpost(self, prefix)
+         module subroutine fourier_outpost(self, prefix)
       !! Field files <p>c<case>0.f* (a_0, a_1, ..., a_nk), <p>s (b_1 .. b_nk),
       !! <p>d (r), <p>l (d), with p = the first two characters of prefix; the
       !! header <prefix>_fourier.txt and the time grid <prefix>_dt.txt.
@@ -416,7 +365,7 @@
             character(len=3) :: pfc, pfs, pfd, pfl
             integer :: k, iu
             if (self%nk < 0) then
-               call nek_log_warning('No Fourier series to outpost.', this_module, this_procedure)
+               call nek_log_warning('No Fourier series to outpost.', this_submodule, this_procedure)
                return
             end if
             p2 = prefix(1:min(2, len(prefix)))
@@ -425,7 +374,7 @@
             call set_fldindex(pfs, 1, delete_old=.true.)
             call set_fldindex(pfd, 1, delete_old=.true.)
             call set_fldindex(pfl, 1, delete_old=.true.)
-            call nek_log_message('Outposting the Fourier base flow.', this_module, this_procedure)
+            call nek_log_message('Outposting the Fourier base flow.', this_submodule, this_procedure)
             call outpost_state(self%fields, self%a(:, 0), pfc)
             do k = 1, self%nk
                call outpost_state(self%fields, self%a(:, k), pfc)
@@ -526,7 +475,7 @@
             end do
          end subroutine retire
 
-         subroutine interval_weights(tn, ta, tb, om, kmax, wcos, wsin)
+         module subroutine interval_weights(tn, ta, tb, om, kmax, wcos, wsin)
       !! wcos(k, l) = int_ta^tb L_l(t) cos(k om t) dt (wsin likewise), L_l the
       !! Lagrange basis on the nodes tn (3 or 4 of them). 8-point Gauss-Legendre.
             real(dp), dimension(:), intent(in) :: tn
@@ -577,7 +526,7 @@
             end do
          end subroutine lagrange_derivative_weights
 
-         subroutine series_coefficients(tg, f, om, kmax, order, ca, cb)
+         module subroutine series_coefficients(tg, f, om, kmax, order, ca, cb)
       !! Fourier coefficients of the scalar series f(0:N) on the times tg(0:N),
       !! a_0 = (1/T) int f, a_k, b_k = (2/T) int f cos/sin, with piecewise
       !! polynomials of the given order (2 or 3) on one-sided stencils at the ends.
@@ -623,4 +572,4 @@
             err = max(maxval(abs(c3(1:kk) - c2(1:kk))), maxval(abs(s3(1:kk) - s2(1:kk))))/scale
          end function probe_error
 
-      end module neklab_fourier
+      end submodule fourier_trajectory

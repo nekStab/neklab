@@ -1,282 +1,13 @@
-      module neklab_trajectory
-      !! Recorded trajectory of a time-dependent base flow, for the linearised
-      !! runs that follow a nonlinear run over one period.
-      !!
-      !! The nonlinear run is RECORDED (state and time step of every step); the
-      !! linearised runs REPLAY it, so they neither integrate the base flow
-      !! again nor run on a different time grid. How the states are stored is
-      !! left to the extensions of the abstract type nek_trajectory:
-      !!
-      !!    nek_snapshot_trajectory   every state, in memory and spilled to disk
-      !!    nek_fourier_trajectory    a truncated Fourier series of the states
-      !!
-      !! The three types of this module:
-      !!
-      !!    nek_time_grid     the time steps dt_1 .. dt_N and the times t_0 .. t_N
-      !!    nek_field_set     which Nek arrays make up a base-flow state
-      !!    nek_trajectory    abstract: recording, replay, bookkeeping
-      !!
-      !!--------------------------------------------------------------------
-      !! RECORDING (nonlinear run)
-      !!--------------------------------------------------------------------
-      !!
-      !!    call traj%begin(period, nsteps_est)
-      !!    do                                   ! N steps
-      !!       call traj%before_step()           ! state ENTERING the step
-      !!       call nek_advance()
-      !!       call traj%after_step()            ! dt the step consumed
-      !!    end do
-      !!    call traj%finish(x0)                 ! final state u(T), checks sum(dt) = T
-      !!
-      !! Recording is split around the step because Nek sets dt inside
-      !! nek_advance (settime -> setdt): read before the step, dt is the value of
-      !! the PREVIOUS step. States are numbered k = 1 .. N+1, state k = u(t_{k-1});
-      !! state N+1 = u(T) is recorded by finish.
-      !!
-      !!--------------------------------------------------------------------
-      !! REPLAY (linearised runs)
-      !!--------------------------------------------------------------------
-      !!
-      !!    call traj%replay_start(reverse)
-      !!    do n = 1, traj%nsteps()
-      !!       call traj%install(n)              ! base flow + forced dt of step n
-      !!       call nek_advance()
-      !!    end do
-      !!    call traj%replay_end()               ! restores param(12)
-      !!
-      !! Each linear step sees the base flow at the START of the step in its
-      !! own time direction:
-      !!
-      !!    direct   step n undoes nothing: forward step m = n
-      !!             base flow u(t_{m-1}) = state m,     dt = dt_m
-      !!    adjoint  step n undoes forward step m = N-n+1
-      !!             base flow u(t_m)     = state m+1,   dt = dt_m
-      !!
-      !! The direct rule is the exact linearisation of the discrete map that
-      !! produced F. Steps n > N wrap around the period (u(T+s) = u(s) on an
-      !! orbit), which is what the restart steps after T need.
-      !!
-      !! install forces the step size through param(12) = -dt_m; setdt then
-      !! takes |param(12)| on every step. replay_end puts param(12) back.
-      !! The base-flow lag levels (vxlag, tlag) are not set: the linearised
-      !! solver does not read them.
+      submodule(neklab_trajectory) base_trajectory
+      !! Time grid, field set, abstract trajectory (recording, replay,
+      !! bookkeeping) and run_period. Declarations in neklab_trajectory.
          use stdlib_optval, only: optval
-         use LightKrylov, only: dp, abstract_vector_rdp
          use neklab_nek_setup, only: nek_log_message, nek_log_information,
      &                               nek_log_warning, nek_log_debug, nek_stop_error
          implicit none
          include "SIZE"
          include "TOTAL"
-         private
-         character(len=*), parameter, private :: this_module = 'neklab_trajectory'
-
-      !--------------------------------------------------------------------
-      !-----     CONSTANTS                                            -----
-      !--------------------------------------------------------------------
-
-      ! Base flow of the linearised runs. BF_SNAPSHOT is 0 so that decks which
-      ! pass the old default (0) get the default storage.
-         integer, parameter, public :: BF_SNAPSHOT = 0
-      !! every state, in memory and spilled to disk beyond the memory budget
-         integer, parameter, public :: BF_FOURIER = 1
-      !! truncated Fourier series of the states
-
-         real(dp), parameter, public :: bf_mem_budget_mb_default = 256.0_dp
-      !! Default memory budget per rank for the stored states [MB].
-         real(dp), parameter, public :: bf_grid_rtol = 1.0e-10_dp
-      !! Relative tolerance on sum(dt) = T when a recording is closed.
-         real(dp), parameter, public :: bf_match_rtol = 1.0e-12_dp
-      !! Relative tolerance of matches(): same state, same period.
-
-         integer, parameter, public :: bf_n_land_default = 2
-      !! Variable dt: number of equal steps that land exactly on T.
-         real(dp), parameter, public :: bf_land_factor_default = 2.5_dp
-      !! Variable dt: the landing starts when T - time <= bf_land_factor*dt.
-      !! setdt lets dt grow by at most 20% per step, so two more steps take at
-      !! most 1.2 + 1.44 = 2.64 dt: 2.5 never overshoots and starts late.
-
-         integer, parameter, private :: grid_init_size = 1024
-
-         public :: run_period
-         public :: nek_stepper
-
-         abstract interface
-            subroutine nek_stepper() ! One time step: nek_advance or similar
-            end subroutine nek_stepper
-         end interface
-
-      !--------------------------------------------------------------------
-      !-----     TIME GRID                                            -----
-      !--------------------------------------------------------------------
-
-         type, public :: nek_time_grid
-      !! Time steps of one recording. dts(k) is the step that step k consumed,
-      !! tk(k) = t_k = dt_1 + ... + dt_k, tk(0) = 0. Grown by doubling.
-            integer :: n = 0
-      !! Number of steps recorded.
-            real(dp), allocatable :: dts(:)
-            real(dp), allocatable :: tk(:)
-            real(dp) :: dt_min = huge(1.0_dp)
-            real(dp) :: dt_max = 0.0_dp
-      !! Extremes of the steps flagged as physical (landing steps excluded).
-            logical :: closed = .false.
-         contains
-            procedure, pass(self), public :: reset => grid_reset
-            procedure, pass(self), public :: push => grid_push
-            procedure, pass(self), public :: close => grid_close
-            procedure, pass(self), public :: nsteps => grid_nsteps
-            procedure, pass(self), public :: get_dt => grid_get_dt
-            procedure, pass(self), public :: get_t => grid_get_t
-            procedure, pass(self), public :: duration => grid_duration
-            procedure, pass(self), public :: is_uniform => grid_is_uniform
-            procedure, pass(self), public :: write_file => grid_write_file
-         end type nek_time_grid
-
-      !--------------------------------------------------------------------
-      !-----     FIELD SET                                            -----
-      !--------------------------------------------------------------------
-
-         type, public :: nek_field_set
-      !! The Nek arrays that make up one base-flow state, stored back to back
-      !! in a flat array:
-      !!
-      !!    vx, vy [, vz]           on the velocity mesh (nelv elements)
-      !!    t(:,:,:,:,i), i in scalars   on the mesh of field i+1 (nelfld)
-      !!
-      !! 2D: (vx, vy). 3D: (vx, vy, vz). With temperature: scalars = [1].
-      !! 2Dh: (vx, vy) + scalars = [1], the third velocity component.
-      !! Pressure is not stored: the linearised operator does not read it.
-            integer :: nvel = 0
-      !! Velocity components, ldim.
-            integer, allocatable :: scalars(:)
-      !! Indices of the scalar fields in t(:,:,:,:,i).
-            integer :: ncomp = 0
-      !! nvel + size(scalars).
-            integer, allocatable :: lens(:)
-      !! Local length of component c.
-            integer, allocatable :: offs(:)
-      !! Offset of component c in a state.
-            integer :: nloc = 0
-      !! Local length of one state, sum(lens).
-            integer :: nmax = 0
-      !! Largest nloc over all ranks: sizes the budget, so every rank holds the
-      !! same number of states.
-         contains
-            procedure, pass(self), public :: init => fs_init
-            procedure, pass(self), public :: is_set => fs_is_set
-            procedure, pass(self), public :: gather => fs_gather
-            procedure, pass(self), public :: scatter => fs_scatter
-            procedure, pass(self), public :: energy => fs_energy
-            procedure, pass(self), public :: state_bytes => fs_state_bytes
-            procedure, pass(self), public :: describe => fs_describe
-         end type nek_field_set
-
-      !--------------------------------------------------------------------
-      !-----     ABSTRACT TRAJECTORY                                  -----
-      !--------------------------------------------------------------------
-
-         type, abstract, public :: nek_trajectory
-      !! Components are public so that extensions in other modules (2Dh) can
-      !! reach them. Treat them as read-only outside an extension.
-            character(len=32) :: label = 'trajectory'
-            type(nek_time_grid) :: grid
-            type(nek_field_set) :: fields
-            real(dp) :: period = 0.0_dp
-      !! Horizon of the recording (the period of the orbit).
-            real(dp) :: mem_budget_mb = bf_mem_budget_mb_default
-      !! Memory budget per rank for the stored states [MB].
-            integer :: nstates = 0
-      !! States recorded so far: N+1 once finished.
-            class(abstract_vector_rdp), allocatable :: x_tag
-      !! The state the recording started from (Newton iterate).
-            real(dp), allocatable :: work(:)
-      !! One state, gather/scatter scratch.
-            logical :: recording = .false.
-            logical :: pending = .false.
-      !! before_step called, after_step not yet.
-            logical :: is_ready = .false.
-            logical :: replaying = .false.
-            logical :: reversed = .false.
-            real(dp) :: p12_save = 0.0_dp
-         contains
-            private
-      ! configuration
-            procedure, pass(self), public :: init_base => traj_init_base
-            procedure, pass(self), public :: budget_states => traj_budget_states
-      ! recording
-            procedure, pass(self), public :: begin => traj_begin
-            procedure, pass(self), public :: before_step => traj_before_step
-            procedure, pass(self), public :: after_step => traj_after_step
-            procedure, pass(self), public :: finish => traj_finish
-      ! replay
-            procedure, pass(self), public :: replay_start => traj_replay_start
-            procedure, pass(self), public :: install => traj_install
-            procedure, pass(self), public :: replay_end => traj_replay_end
-            procedure, pass(self), public :: step_of => traj_step_of
-            procedure, pass(self), public :: state_of => traj_state_of
-      ! queries and housekeeping
-            procedure, pass(self), public :: nsteps => traj_nsteps
-            procedure, pass(self), public :: get_period => traj_get_period
-            procedure, pass(self), public :: matches => traj_matches
-            procedure, pass(self), public :: clear => traj_clear
-            procedure, pass(self), public :: summary => traj_summary
-      ! hook, no-op by default: an extension may prefetch storage
-            procedure, pass(self), public :: replay_hook => traj_replay_hook
-      ! storage, provided by the extensions
-            procedure(traj_rec_init), pass(self), deferred, public :: rec_init
-            procedure(traj_rec_sample), pass(self), deferred, public :: rec_sample
-            procedure(traj_rec_close), pass(self), deferred, public :: rec_close
-            procedure(traj_state_at), pass(self), deferred, public :: state_at
-            procedure(traj_release), pass(self), deferred, public :: release
-            procedure(traj_outpost), pass(self), deferred, public :: outpost
-         end type nek_trajectory
-
-         abstract interface
-            subroutine traj_rec_init(self, nsteps_est)
-      !! Prepare the storage for a recording of about nsteps_est steps
-      !! (0: unknown). Called by begin.
-               import :: nek_trajectory
-               class(nek_trajectory), intent(inout) :: self
-               integer, intent(in) :: nsteps_est
-            end subroutine traj_rec_init
-
-            subroutine traj_rec_sample(self, k, tk, state)
-      !! Store state k = u(t_{k-1}) at time tk = t_{k-1}, k = 1 .. N+1.
-               import :: nek_trajectory, dp
-               class(nek_trajectory), intent(inout) :: self
-               integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(in) :: state
-            end subroutine traj_rec_sample
-
-            subroutine traj_rec_close(self)
-      !! All N+1 states have been sampled and the time grid is closed.
-               import :: nek_trajectory
-               class(nek_trajectory), intent(inout) :: self
-            end subroutine traj_rec_close
-
-            subroutine traj_state_at(self, k, tk, state)
-      !! Return state k = u(t_{k-1}), tk = t_{k-1}, k = 1 .. N+1.
-               import :: nek_trajectory, dp
-               class(nek_trajectory), intent(inout) :: self
-               integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine traj_state_at
-
-            subroutine traj_release(self)
-      !! Free the storage (and any files) of the current recording.
-               import :: nek_trajectory
-               class(nek_trajectory), intent(inout) :: self
-            end subroutine traj_release
-
-            subroutine traj_outpost(self, prefix)
-      !! Write the stored trajectory for inspection.
-               import :: nek_trajectory
-               class(nek_trajectory), intent(inout) :: self
-               character(len=*), intent(in) :: prefix
-            end subroutine traj_outpost
-         end interface
+         integer, parameter :: grid_init_size = 1024
 
       contains
 
@@ -284,7 +15,7 @@
       !     TIME GRID
       !====================================================================
 
-         subroutine grid_reset(self)
+         module subroutine grid_reset(self)
             class(nek_time_grid), intent(inout) :: self
             if (.not. allocated(self%dts)) then
                allocate (self%dts(grid_init_size))
@@ -297,7 +28,7 @@
             self%closed = .false.
          end subroutine grid_reset
 
-         subroutine grid_push(self, dtk, count_stats)
+         module subroutine grid_push(self, dtk, count_stats)
       !! Append the step dtk. count_stats = .false. keeps it out of the dt
       !! extremes (landing steps, sized by the period and not by the CFL).
             class(nek_time_grid), intent(inout) :: self
@@ -330,7 +61,7 @@
             end if
          end subroutine grid_push
 
-         subroutine grid_close(self, period, strict)
+         module subroutine grid_close(self, period, strict)
       !! Close the grid. With a period, check sum(dt) = T: a mismatch means the
       !! replay would run on another time grid than the trajectory. strict
       !! (default) stops, otherwise a warning.
@@ -358,12 +89,12 @@
             end if
          end subroutine grid_close
 
-         integer function grid_nsteps(self) result(n)
+         integer module function grid_nsteps(self) result(n)
             class(nek_time_grid), intent(in) :: self
             n = self%n
          end function grid_nsteps
 
-         real(dp) function grid_get_dt(self, k) result(dtk)
+         real(dp) module function grid_get_dt(self, k) result(dtk)
       !! Step consumed by step k, k = 1 .. n.
             class(nek_time_grid), intent(in) :: self
             integer, intent(in) :: k
@@ -375,7 +106,7 @@
             dtk = self%dts(k)
          end function grid_get_dt
 
-         real(dp) function grid_get_t(self, k) result(t_k)
+         real(dp) module function grid_get_t(self, k) result(t_k)
       !! Time t_k = dt_1 + ... + dt_k, k = 0 .. n.
             class(nek_time_grid), intent(in) :: self
             integer, intent(in) :: k
@@ -387,14 +118,14 @@
             t_k = self%tk(k)
          end function grid_get_t
 
-         real(dp) function grid_duration(self) result(tt)
+         real(dp) module function grid_duration(self) result(tt)
       !! Time spanned by the steps recorded so far.
             class(nek_time_grid), intent(in) :: self
             tt = 0.0_dp
             if (allocated(self%tk)) tt = self%tk(self%n)
          end function grid_duration
 
-         logical function grid_is_uniform(self, rtol) result(yes)
+         logical module function grid_is_uniform(self, rtol) result(yes)
       !! All steps equal to dt_1 within rtol (default 1e-12).
             class(nek_time_grid), intent(in) :: self
             real(dp), optional, intent(in) :: rtol
@@ -403,7 +134,7 @@
             yes = maxval(abs(self%dts(1:self%n) - self%dts(1))) <= optval(rtol, 1.0e-12_dp)*self%dts(1)
          end function grid_is_uniform
 
-         subroutine grid_write_file(self, fname)
+         module subroutine grid_write_file(self, fname)
       !! Text file, rank 0: k, t_{k-1} (time of state k), dt_k.
             class(nek_time_grid), intent(in) :: self
             character(len=*), intent(in) :: fname
@@ -429,7 +160,7 @@
       !     FIELD SET
       !====================================================================
 
-         subroutine fs_init(self, scalars)
+         module subroutine fs_init(self, scalars)
       !! Velocity (ldim components) plus the scalar fields listed in scalars.
       !! Call once the mesh is set up (nelv, nelfld).
             class(nek_field_set), intent(inout) :: self
@@ -476,12 +207,12 @@
             self%nmax = iglmax(self%nloc, 1)
          end subroutine fs_init
 
-         logical function fs_is_set(self) result(yes)
+         logical module function fs_is_set(self) result(yes)
             class(nek_field_set), intent(in) :: self
             yes = self%ncomp > 0
          end function fs_is_set
 
-         subroutine fs_gather(self, state)
+         module subroutine fs_gather(self, state)
       !! Nek arrays -> state.
             class(nek_field_set), intent(in) :: self
             real(dp), dimension(:), intent(out) :: state
@@ -505,7 +236,7 @@
             end do
          end subroutine fs_gather
 
-         subroutine fs_scatter(self, state)
+         module subroutine fs_scatter(self, state)
       !! state -> Nek arrays.
             class(nek_field_set), intent(in) :: self
             real(dp), dimension(:), intent(in) :: state
@@ -529,7 +260,7 @@
             end do
          end subroutine fs_scatter
 
-         real(dp) function fs_energy(self, state) result(e)
+         real(dp) module function fs_energy(self, state) result(e)
       !! Sum over the components of the mass-weighted <state, state>, all ranks.
             class(nek_field_set), intent(in) :: self
             real(dp), dimension(:), intent(in) :: state
@@ -544,13 +275,13 @@
             end do
          end function fs_energy
 
-         real(dp) function fs_state_bytes(self) result(b)
+         real(dp) module function fs_state_bytes(self) result(b)
       !! Bytes of one state on the most loaded rank.
             class(nek_field_set), intent(in) :: self
             b = 8.0_dp*real(self%nmax, dp)
          end function fs_state_bytes
 
-         function fs_describe(self) result(str)
+         module function fs_describe(self) result(str)
       !! e.g. 'vx vy vz t(1)'
             class(nek_field_set), intent(in) :: self
             character(len=128) :: str
@@ -580,7 +311,7 @@
       !     TRAJECTORY: CONFIGURATION
       !====================================================================
 
-         subroutine traj_init_base(self, label, scalars, mem_budget_mb)
+         module subroutine traj_init_base(self, label, scalars, mem_budget_mb)
       !! Set up the field set and the budget. Called by the init of an
       !! extension, once the mesh is set up. Clears any earlier recording.
             class(nek_trajectory), intent(inout) :: self
@@ -608,7 +339,7 @@
             call nek_log_message(msg, this_module, this_procedure)
          end subroutine traj_init_base
 
-         integer function traj_budget_states(self) result(n)
+         integer module function traj_budget_states(self) result(n)
       !! Number of states that fit in the memory budget on the most loaded rank.
             class(nek_trajectory), intent(in) :: self
             real(dp) :: b
@@ -622,7 +353,7 @@
       !     TRAJECTORY: RECORDING
       !====================================================================
 
-         subroutine traj_begin(self, period, nsteps_est)
+         module subroutine traj_begin(self, period, nsteps_est)
       !! Start a recording over the horizon period. nsteps_est: expected
       !! number of steps if known (fixed dt), otherwise an estimate or 0.
       !! Any earlier recording is dropped.
@@ -649,7 +380,7 @@
             self%recording = .true.
          end subroutine traj_begin
 
-         subroutine traj_before_step(self)
+         module subroutine traj_before_step(self)
       !! Record the state entering the next step. Call just before the step.
             class(nek_trajectory), intent(inout) :: self
             character(len=*), parameter :: this_procedure = 'traj_before_step'
@@ -663,7 +394,7 @@
             self%pending = .true.
          end subroutine traj_before_step
 
-         subroutine traj_after_step(self, count_stats)
+         module subroutine traj_after_step(self, count_stats)
       !! Record the step the step just took (Nek's dt). Call just after it.
       !! count_stats = .false. for steps not sized by the CFL (landing).
             class(nek_trajectory), intent(inout) :: self
@@ -675,7 +406,7 @@
             self%pending = .false.
          end subroutine traj_after_step
 
-         subroutine traj_finish(self, x0, strict)
+         module subroutine traj_finish(self, x0, strict)
       !! Close the recording: record the final state u(T) as state N+1, check
       !! sum(dt) = T (strict, default: stop on a mismatch), let the storage
       !! finish and tag the recording with the state it started from.
@@ -709,7 +440,7 @@
       !     TRAJECTORY: REPLAY
       !====================================================================
 
-         subroutine traj_replay_start(self, reverse)
+         module subroutine traj_replay_start(self, reverse)
       !! Start a linearised run: direct (default) or adjoint (reverse).
       !! Saves param(12), which install overwrites.
             class(nek_trajectory), intent(inout) :: self
@@ -727,7 +458,7 @@
             call self%replay_hook(self%reversed)
          end subroutine traj_replay_start
 
-         subroutine traj_install(self, n)
+         module subroutine traj_install(self, n)
       !! Base flow and forced time step of replay step n (n > N wraps around).
             class(nek_trajectory), intent(inout) :: self
             integer, intent(in) :: n
@@ -742,7 +473,7 @@
             param(12) = -abs(self%grid%get_dt(m))
          end subroutine traj_install
 
-         subroutine traj_replay_end(self)
+         module subroutine traj_replay_end(self)
       !! End the linearised run and restore param(12).
             class(nek_trajectory), intent(inout) :: self
             if (.not. self%replaying) return
@@ -751,7 +482,7 @@
             self%reversed = .false.
          end subroutine traj_replay_end
 
-         integer function traj_step_of(self, n, reverse) result(m)
+         integer module function traj_step_of(self, n, reverse) result(m)
       !! Forward step m whose dt replay step n uses:
       !! direct m = n, adjoint m = N - n + 1, both modulo N for n > N.
       !! reverse defaults to the direction of the running replay.
@@ -772,7 +503,7 @@
             end if
          end function traj_step_of
 
-         integer function traj_state_of(self, n, reverse) result(k)
+         integer module function traj_state_of(self, n, reverse) result(k)
       !! State k installed by replay step n: direct state m (u(t_{m-1})),
       !! adjoint state m+1 (u(t_m)), with m = step_of(n).
             class(nek_trajectory), intent(in) :: self
@@ -784,7 +515,7 @@
             if (rev) k = k + 1
          end function traj_state_of
 
-         subroutine traj_replay_hook(self, reverse)
+         module subroutine traj_replay_hook(self, reverse)
       !! Called by replay_start. No-op; an extension may prefetch.
             class(nek_trajectory), intent(inout) :: self
             logical, intent(in) :: reverse
@@ -794,17 +525,17 @@
       !     TRAJECTORY: QUERIES AND HOUSEKEEPING
       !====================================================================
 
-         integer function traj_nsteps(self) result(n)
+         integer module function traj_nsteps(self) result(n)
             class(nek_trajectory), intent(in) :: self
             n = self%grid%n
          end function traj_nsteps
 
-         real(dp) function traj_get_period(self) result(tt)
+         real(dp) module function traj_get_period(self) result(tt)
             class(nek_trajectory), intent(in) :: self
             tt = self%period
          end function traj_get_period
 
-         logical function traj_matches(self, x, period) result(ok)
+         logical module function traj_matches(self, x, period) result(ok)
       !! True if the recording is complete and was made from x (same dynamic
       !! type, same values to bf_match_rtol) over the same period (if given).
             class(nek_trajectory), intent(in) :: self
@@ -827,7 +558,7 @@
             deallocate (dx)
          end function traj_matches
 
-         subroutine traj_clear(self)
+         module subroutine traj_clear(self)
       !! Drop the recording and its storage. The configuration is kept.
             class(nek_trajectory), intent(inout) :: self
             call self%replay_end()
@@ -840,7 +571,7 @@
             self%is_ready = .false.
          end subroutine traj_clear
 
-         subroutine traj_summary(self)
+         module subroutine traj_summary(self)
       !! One block of log lines about the current recording.
             class(nek_trajectory), intent(in) :: self
             character(len=*), parameter :: this_procedure = 'traj_summary'
@@ -865,7 +596,7 @@
       !     THE NONLINEAR TIME LOOP OVER ONE PERIOD
       !====================================================================
 
-         subroutine run_period(period, advance, traj, n_land, land_factor, nsteps_run)
+         module subroutine run_period(period, advance, traj, n_land, land_factor, nsteps_run)
       !! Integrate from time = 0 to time = period with the time-step mode set by
       !! the last setup_nonlinear_solver call, recording into traj if present.
       !!
@@ -965,4 +696,4 @@
             param(12) = p12
          end subroutine run_period
 
-      end module neklab_trajectory
+      end submodule base_trajectory
