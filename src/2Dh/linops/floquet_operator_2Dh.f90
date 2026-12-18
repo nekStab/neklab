@@ -18,8 +18,7 @@
          use neklab_utils, only: nek2vec, vec2nek
          use neklab_2Dh_utils, only: nek2vec, vec2nek
          use neklab_nek_setup, only: setup_nonlinear_solver, setup_linear_solver
-         use neklab_trajectory, only: run_period
-         use neklab_snapshots, only: nek_snapshot_trajectory
+         use neklab_trajectory, only: run_period, nek_snapshot_trajectory
          use neklab_2Dh_axisym, only: init_2Dh_axisym
          use neklab_2Dh_stepper, only: nek_advance_2Dh_axisym, nek_advance_2Dh_axisym_nl
          use neklab_t2Dh, only: t2Dh

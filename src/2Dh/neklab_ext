@@ -22,12 +22,12 @@ t2Dh_flowrate.o
 t2Dh_gs.o
 t2Dh_newton_io.o
 t2Dh_tfft.o
-# t2Dh_orbit.o   # phase 4: orbit trajectory (replaces t2Dh_bf_buffer)
+t2Dh_orbit.o
 
 # --- linops/: parent, then submodules
 neklab_2Dh_linops.o
 exponential_propagator_2Dh.o
-# floquet_operator_2Dh.o   # phase 4
+floquet_operator_2Dh.o
 
 # --- systems/: parent, then submodules
 neklab_2Dh_systems.o
@@ -35,7 +35,7 @@ fixed_point_2Dh_axisym.o
 periodic_orbit_torus_2Dh.o
 
 # --- drivers and post-processing
-# t2Dh_tfft_run.o   # phase 4
+t2Dh_tfft_run.o
 neklab_2Dh_analysis.o
 
 # --- public interface

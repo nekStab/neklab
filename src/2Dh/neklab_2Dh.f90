@@ -42,7 +42,7 @@
      &                         t2Dh_orbit_base
          use t2Dh_tfft_run, only: tfft_f2d, tfft_p2d, tfft_baseflow, tfft_perturbation
          use neklab_2Dh_analysis, only: steady_flowrate_newton, unsteady_flowrate_newton,
-     &                                  warmup_torus_2Dh, shift_mflow_phase_upo
+     &                                  warmup_2Dh, shift_mflow_phase_upo
          implicit none
 
          private
@@ -81,14 +81,14 @@
 
       ! 2Dh systems and Jacobians
          public :: nek_system_2Dh_axisym, nek_jacobian_2Dh_axisym
-         public :: nek_system_torus_upo_2Dh, nek_jacobian_torus_upo_2Dh
+         public :: nek_system_upo_2Dh, nek_jacobian_upo_2Dh
          public :: upo_2Dh_nsteps_min
 
       ! Flow-rate Newton and helpers
          public :: steady_flowrate_newton
-         public :: warmup_torus_2Dh
          public :: shift_mflow_phase_upo
          public :: unsteady_flowrate_newton
+         public :: warmup_2Dh
 
       ! Orbit files (write, read back as a replayable trajectory, sidecar)
          public :: t2Dh_orbit_trajectory, t2Dh_orbit_write, t2Dh_read_sidecar
@@ -100,7 +100,7 @@
 
       ! 3D helix / torus (neklab_helix): decision pending (PLAN.md, item 8)
       !  public :: nek_system_torus, nek_jacobian_torus
-      !  public :: nek_system_torus_upo, nek_jacobian_torus_upo
+      !  public :: nek_system_upo, nek_jacobian_upo
       !  public :: linear_stability_analysis_periodic_orbit
       !  public :: mflow_newton, shift_mflow_phase_torus, compute_nonlinear_period_torus
       end module neklab_2Dh

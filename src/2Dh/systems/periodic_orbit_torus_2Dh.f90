@@ -11,7 +11,7 @@
       !  the Poincare section is t = 0 and the state vector is a plain
       !  nek_dvector. The forcing is NOT part of the unknown vector -- it is
       !  held in t2Dh and driven by the segregated outer Newton in
-      !  neklab_analysis_torus_2Dh. The linearised equations carry no source,
+      !  neklab_2Dh_analysis. The linearised equations carry no source,
       !  so userq must return zero for jp > 0.
       !
       !  The Jacobian is one linearised integration about the recorded
@@ -42,7 +42,7 @@
       !
       !--------------------------------------------------------------------------
 
-      submodule(neklab_2Dh_systems) periodic_orbit_torus_2Dh
+      submodule(neklab_2Dh_systems) periodic_orbit_2Dh
          implicit none
 
          integer, parameter :: n_land = 2
@@ -70,8 +70,8 @@
       !     NONLINEAR RESIDUAL
       !====================================================================
 
-         module procedure nonlinear_map_torus_upo_2Dh
-         character(len=*), parameter :: this_procedure = 'nonlinear_map_torus_upo_2Dh'
+         module procedure nonlinear_map_upo_2Dh
+         character(len=*), parameter :: this_procedure = 'nonlinear_map_upo_2Dh'
          character(len=256) :: msg
          real(dp) :: period
          select type (vec_in)
@@ -79,7 +79,7 @@
             select type (vec_out)
             type is (nek_dvector)
             select type (jac => self%jacobian)
-            type is (nek_jacobian_torus_upo_2Dh)
+            type is (nek_jacobian_upo_2Dh)
                period = t2Dh%get_period()
                if (period <= 0.0_dp) then
                   call nek_stop_error('Period is not set. The driver must call t2Dh%init_flow '//
@@ -123,7 +123,7 @@
                call neklab_timer_dump('F', eval=self%get_eval_counter(),
      &                                nsteps=jac%orbit%nsteps())
             class default
-               call type_error('self%jacobian', 'nek_jacobian_torus_upo_2Dh', 'INOUT',
+               call type_error('self%jacobian', 'nek_jacobian_upo_2Dh', 'INOUT',
      &                         this_module, this_procedure)
             end select
             class default
@@ -132,26 +132,26 @@
          class default
             call type_error('vec_in', 'nek_dvector', 'IN', this_module, this_procedure)
          end select
-         end procedure nonlinear_map_torus_upo_2Dh
+         end procedure nonlinear_map_upo_2Dh
 
       !====================================================================
       !     JACOBIAN
       !====================================================================
 
-         module procedure jac_direct_map_torus_upo_2Dh
-         call orbit_jacobian_map(self, vec_in, vec_out, .false., 'jac_direct_map_torus_upo_2Dh')
+         module procedure jac_direct_map_upo_2Dh
+         call orbit_jacobian_map(self, vec_in, vec_out, .false., 'jac_direct_map_upo_2Dh')
          call neklab_timer_dump('J', matvec=self%get_counter(.false.), nsteps=self%orbit%nsteps())
-         end procedure jac_direct_map_torus_upo_2Dh
+         end procedure jac_direct_map_upo_2Dh
 
-         module procedure jac_adjoint_map_torus_upo_2Dh
+         module procedure jac_adjoint_map_upo_2Dh
          if (.not. if_upo_adjoint) then
             call nek_stop_error('rmatvec is not available for the 2Dh periodic-orbit system '//
      &         'yet (adjoint replay not verified). Use a non-transpose solver (gmres).',
-     &         this_module, 'jac_adjoint_map_torus_upo_2Dh')
+     &         this_module, 'jac_adjoint_map_upo_2Dh')
          end if
-         call orbit_jacobian_map(self, vec_in, vec_out, .true., 'jac_adjoint_map_torus_upo_2Dh')
+         call orbit_jacobian_map(self, vec_in, vec_out, .true., 'jac_adjoint_map_upo_2Dh')
          call neklab_timer_dump('JT', rmatvec=self%get_counter(.true.), nsteps=self%orbit%nsteps())
-         end procedure jac_adjoint_map_torus_upo_2Dh
+         end procedure jac_adjoint_map_upo_2Dh
 
       !====================================================================
       !     HELPERS
@@ -182,7 +182,7 @@
          subroutine orbit_jacobian_map(self, vec_in, vec_out, trans, caller)
       !! [M_T - I] dx (trans = .false.) or [M_T^T - I] dx (.true.), M_T the
       !! monodromy operator along the recorded orbit, alpha = 0.
-            class(nek_jacobian_torus_upo_2Dh), intent(inout) :: self
+            class(nek_jacobian_upo_2Dh), intent(inout) :: self
             class(abstract_vector_rdp), intent(in) :: vec_in
             class(abstract_vector_rdp), intent(inout) :: vec_out
             logical, intent(in) :: trans
@@ -232,7 +232,7 @@
 
          subroutine require_orbit(self, caller)
       !! Stop unless the recorded orbit belongs to the linearisation point X.
-            class(nek_jacobian_torus_upo_2Dh), intent(in) :: self
+            class(nek_jacobian_upo_2Dh), intent(in) :: self
             character(len=*), intent(in) :: caller
             logical :: ok
             ok = allocated(self%orbit) .and. allocated(self%X)
@@ -242,4 +242,4 @@
      &         this_module, caller)
          end subroutine require_orbit
 
-      end submodule periodic_orbit_torus_2Dh
+      end submodule periodic_orbit_2Dh

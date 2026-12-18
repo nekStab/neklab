@@ -31,20 +31,20 @@ $(OBJDIR)/t2Dh_flowrate.o			:$(P2DH)/torus_2Dh/t2Dh_flowrate.f90 	$(OBJDIR)/nekl
 $(OBJDIR)/t2Dh_gs.o					:$(P2DH)/torus_2Dh/t2Dh_gs.f90 			$(OBJDIR)/neklab_t2Dh.o																										;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/t2Dh_newton_io.o			:$(P2DH)/torus_2Dh/t2Dh_newton_io.f90 	$(OBJDIR)/neklab_t2Dh.o																										;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/t2Dh_tfft.o				:$(P2DH)/torus_2Dh/t2Dh_tfft.f90 		$(OBJDIR)/neklab_t2Dh.o																										;$(FC) -c $(FL2) $< -o $@
-# $(OBJDIR)/t2Dh_orbit.o	:$(P2DH)/torus_2Dh/t2Dh_orbit.f90 $(OBJDIR)/neklab_t2Dh.o $(OBJDIR)/neklab_trajectory.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_orbit.o				:$(P2DH)/torus_2Dh/t2Dh_orbit.f90 $(OBJDIR)/neklab_t2Dh.o $(OBJDIR)/neklab_trajectory.o	;$(FC) -c $(FL2) $< -o $@
 
 # --- linops/
 $(OBJDIR)/neklab_2Dh_linops.o		:$(P2DH)/linops/neklab_2Dh_linops.f90 	$(OBJDIR)/neklab_vectors.o																									;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/exponential_propagator_2Dh.o	:$(P2DH)/linops/exponential_propagator_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o	;$(FC) -c $(FL2) $< -o $@
-# $(OBJDIR)/floquet_operator_2Dh.o	:$(P2DH)/linops/floquet_operator_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/floquet_operator_2Dh.o	:$(P2DH)/linops/floquet_operator_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 
 # --- systems/
 $(OBJDIR)/neklab_2Dh_systems.o	:$(P2DH)/systems/neklab_2Dh_systems.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/fixed_point_2Dh_axisym.o	:$(P2DH)/systems/fixed_point_2Dh_axisym.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/periodic_orbit_torus_2Dh.o	:$(P2DH)/systems/periodic_orbit_torus_2Dh.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/periodic_orbit_2Dh.o	:$(P2DH)/systems/periodic_orbit_2Dh.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 
 # --- drivers and post-processing
-# $(OBJDIR)/t2Dh_tfft_run.o	:$(P2DH)/torus_2Dh/t2Dh_tfft_run.f90 $(OBJDIR)/t2Dh_tfft.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_tfft_run.o			:$(P2DH)/torus_2Dh/t2Dh_tfft_run.f90 $(OBJDIR)/t2Dh_tfft.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/neklab_2Dh_analysis.o	:$(P2DH)/neklab_2Dh_analysis.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/t2Dh_newton_io.o $(OBJDIR)/neklab_2Dh_stepper.o	;$(FC) -c $(FL2) $< -o $@
 
 # --- public interface (add the phase 3-4 objects when they exist)

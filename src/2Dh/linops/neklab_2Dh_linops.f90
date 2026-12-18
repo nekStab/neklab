@@ -83,13 +83,13 @@
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
-            
+
             module subroutine exptA_2Dh_axisym_rmatvec_real(self, vec_in, vec_out)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
-         interface
+         end interface
 
       !---------------------------------------------------
       !-----     AXISYMMETRIC, COMPLEX (any alpha)   -----
@@ -127,7 +127,7 @@
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
-         interface
+         end interface
 
       !---------------------------------------------------
       !-----     PLANAR, COMPLEX (betaz /= 0)        -----
@@ -165,7 +165,7 @@
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
-         interface
+         end interface
 
       !---------------------------------------------------
       !-----     FLOQUET, AXISYMMETRIC (any alpha)   -----

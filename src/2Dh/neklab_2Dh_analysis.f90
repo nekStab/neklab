@@ -1,4 +1,4 @@
-      module neklab_analysis_torus_2Dh
+      module neklab_2Dh_analysis
       !! Flowrate constrained solves on the 2Dh (axisymmetric torus) mesh.
       !!
       !! ONE outer Newton, two wrappers. The steady and pulsatile problems are
@@ -44,7 +44,7 @@
       !!--------------------------------------------------------------------
       !!
       !! Steady and pulsatile paths. The pulsatile orbit is recorded by the
-      !! core trajectory held in the Jacobian of nek_system_torus_upo_2Dh and
+      !! core trajectory held in the Jacobian of nek_system_upo_2Dh and
       !! written as orbit files by t2Dh_orbit (t2Dh_bf_buffer is gone).
          use stdlib_strings, only: padl, padr
          use stdlib_optval, only: optval
@@ -61,8 +61,8 @@
      &                            neklab_reset_timers, t_fp_solve, t_fr_iter,
      &                            t_fd_jac, t_shift_phase, t_save_orbit, t_axisym_nl_step
          use neklab_t2Dh, only: t2Dh, lfc, lmfc
-         use neklab_2Dh_systems, only: nek_system_2Dh_axisym, nek_system_torus_upo_2Dh,
-     &                                 nek_jacobian_torus_upo_2Dh
+         use neklab_2Dh_systems, only: nek_system_2Dh_axisym, nek_system_upo_2Dh,
+     &                                 nek_jacobian_upo_2Dh
          use t2Dh_newton_io, only: t2Dh_nwt_record, nwt_open, nwt_close
          use t2Dh_orbit, only: t2Dh_orbit_write
 
@@ -72,7 +72,7 @@
          include "ADJOINT"
 
          private
-         character(len=*), parameter, private :: this_module = 'neklab_analysis_torus_2Dh'
+         character(len=*), parameter, private :: this_module = 'neklab_2Dh_analysis'
 
          integer, parameter, private :: lv = lx1*ly1*lz1*lelv
 
@@ -103,7 +103,7 @@
          public :: steady_flowrate_newton
          public :: unsteady_flowrate_newton
          public :: shift_mflow_phase_upo
-         public :: warmup_torus_2Dh
+         public :: warmup_2Dh
 
       contains
 
@@ -550,7 +550,7 @@
       !!    Jac(j,i) = d(mf_j)/d(a_i)
       !!
       !! ROW = constraint, COLUMN = unknown, because the step solves
-      !! Jac da = -mf_err. (mflow_newton in neklab_analysis_torus fills the
+      !! Jac da = -mf_err. (mflow_newton in neklab_analysis fills the
       !! transpose and then applies inv(jac) directly. The response is close to
       !! diagonal, so it still converges -- linearly rather than quadratically.
       !! Worth fixing there too.)
@@ -745,7 +745,7 @@
       !!
       !!   call tfft_f2d(tol)      ! writes f2r<...>001.fld / f2i<...>001.fld
             class(abstract_system_rdp), intent(inout) :: sys
-      !! Pulsatile 2Dh system (nek_system_torus_upo_2Dh).
+      !! Pulsatile 2Dh system (nek_system_upo_2Dh).
             type(nek_dvector), intent(inout) :: bf
       !! In: initial guess for the orbit. Out: converged orbit.
             real(dp), intent(in) :: Wo
@@ -801,11 +801,11 @@
 
       ! ---- sizes and checks
             select type (sys)
-               type is (nek_system_torus_upo_2Dh)
+               type is (nek_system_upo_2Dh)
                   ! correct type, proceed
                class default
                   call nek_stop_error("The intent [INOUT] argument 'sys' must be of type "//
-     &               "'nek_system_torus_upo_2Dh'", this_module, this_procedure)
+     &               "'nek_system_upo_2Dh'", this_module, this_procedure)
             end select
 
             nf = 2*kharm + 1
@@ -882,7 +882,7 @@
             call t2Dh%get_dpds(d)
             dpds(1:nf) = d(1:nf)
             select type (jac => sys%jacobian)
-            type is (nek_jacobian_torus_upo_2Dh)
+            type is (nek_jacobian_upo_2Dh)
                call t2Dh_orbit_write(jac%orbit, 'n', buffer_base, dpds, nf, t2Dh%get_omega())
             end select
 
@@ -910,7 +910,7 @@
             class(abstract_system_rdp), intent(in) :: sys
             n = 0
             select type (jac => sys%jacobian)
-            type is (nek_jacobian_torus_upo_2Dh)
+            type is (nek_jacobian_upo_2Dh)
                if (allocated(jac%orbit)) n = jac%orbit%nsteps()
             end select
          end function orbit_nsteps
@@ -919,7 +919,7 @@
       !! Log the recorded orbit (steps, period, time-step range).
             class(abstract_system_rdp), intent(inout) :: sys
             select type (jac => sys%jacobian)
-            type is (nek_jacobian_torus_upo_2Dh)
+            type is (nek_jacobian_upo_2Dh)
                if (allocated(jac%orbit)) call jac%orbit%summary()
             end select
          end subroutine orbit_summary
@@ -929,7 +929,7 @@
          !     WARMUP: Advance a state by nperiods nonlinear periods
          !====================================================================
 
-         subroutine warmup_torus_2Dh(sys, x, nperiods, atol, if_write_residual,
+         subroutine warmup_2Dh(sys, x, nperiods, atol, if_write_residual,
      &                                  if_write_mflow, if_outpost_fld, prefix)
             implicit none
       !! Advance x by nperiods nonlinear periods.
@@ -953,7 +953,7 @@
             logical,          optional, intent(in)    :: if_outpost_fld
             character(len=3), optional, intent(in)    :: prefix
       ! internal
-            character(len=*), parameter :: this_procedure = 'warmup_torus_2Dh'
+            character(len=*), parameter :: this_procedure = 'warmup_2Dh'
             character(len=256) :: msg
             type(nek_dvector), allocatable :: res
             character(len=3)  :: pfx_warm
@@ -971,11 +971,11 @@
             select type (sys)
                class is (nek_system_2Dh_axisym)
                   is_unsteady = .false.
-               type is (nek_system_torus_upo_2Dh)
+               type is (nek_system_upo_2Dh)
                   is_unsteady = .true.
                class default
                   call nek_stop_error("The intent [INOUT] argument 'sys' must be of type "//
-     &             "'nek_system_2Dh_axisym' or 'nek_system_torus_upo_2Dh'",
+     &             "'nek_system_2Dh_axisym' or 'nek_system_upo_2Dh'",
      &              this_module, this_procedure)
             end select
 
@@ -1041,7 +1041,7 @@
             call nek_log_message('', this_module, this_procedure)
             call res%free(); deallocate (res)
 
-         end subroutine warmup_torus_2Dh
+         end subroutine warmup_2Dh
 
       !====================================================================
       !     PHASE GAUGE
@@ -1066,7 +1066,7 @@
       !! ONE shift buys ONE phase. For K >= 2 the higher harmonics are rotated
       !! consistently but their phases are NOT zeroed, and that is the honest
       !! outcome: their relative phases are physical, not gauge.
-      !! (shift_mflow_phase_torus in neklab_analysis_torus loops over harmonics
+      !! (shift_mflow_phase in neklab_analysis loops over harmonics
       !! applying phase(i)/omega cumulatively, from phases sampled once before
       !! the loop. That is exact for nmf = 2 and does not do what its name says
       !! for nmf >= 3.)
@@ -1224,4 +1224,4 @@
             end do
          end subroutine lusolve
 
-      end module neklab_analysis_torus_2Dh
+      end module neklab_2Dh_analysis
