@@ -24,10 +24,11 @@
       !! defines silently becomes a local variable. With it, compiling this file
       !! lists every name below that the package does not provide.
       !!
-      !! Status 2026-12-17: solver, t2Dh, utils, timing and the propagators are
-      !! ported. Systems, Floquet, the torus drivers and the temporal Fourier
-      !! post-processing follow (PLAN.md, phases 3-4); their exports are listed
-      !! below as comments until then.
+      !! Status 2026-12-18: the whole 2Dh path of the origin is ported: solver,
+      !! t2Dh, utils, timing, propagators (step 1), steady system and driver
+      !! (phase 3), pulsatile system and driver, Floquet operator, orbit files
+      !! and temporal Fourier post-processing (phase 4). The 3D helix path is
+      !! not part of the package (PLAN.md, item 8).
          use neklab_timing
          use neklab_2Dh_utils
          use neklab_2Dh_planar, only: init_2Dh_planar
@@ -36,6 +37,12 @@
          use neklab_2Dh_stepper
          use neklab_t2Dh, only: nek_t2Dh, t2Dh, kmax_t2Dh, lfc, lmfc, t2Dh_fourier_convention
          use neklab_2Dh_linops
+         use neklab_2Dh_systems
+         use t2Dh_orbit, only: t2Dh_orbit_trajectory, t2Dh_orbit_write, t2Dh_read_sidecar,
+     &                         t2Dh_orbit_base
+         use t2Dh_tfft_run, only: tfft_f2d, tfft_p2d, tfft_baseflow, tfft_perturbation
+         use neklab_2Dh_analysis, only: steady_flowrate_newton, unsteady_flowrate_newton,
+     &                                  warmup_torus_2Dh, shift_mflow_phase_upo
          implicit none
 
          private
@@ -58,9 +65,8 @@
          public :: exptA_2Dh_planar_linop
          public :: exptA_2Dh_axisym_linop
          public :: exptA_2Dh_axisym_linop_real
-         public :: exptA_2Dh_axisym_torsion_linop
+         public :: floquet_2Dh_axisym_linop
          public :: cfl_limit_2Dh
-      !  public :: floquet_2Dh_axisym_linop                                   ! phase 4
 
       ! Torus / helix application
          public :: nek_t2Dh, t2Dh
@@ -73,18 +79,24 @@
          public :: neklab_timer_tag, neklab_timer_dump
          public :: time_neklab, time_neklab_csv
 
-      ! 2Dh systems and Jacobians                                           ! phase 3-4
-      !  public :: nek_system_2Dh_axisym, nek_jacobian_2Dh_axisym
-      !  public :: nek_system_torus_2Dh, nek_jacobian_torus_2Dh
-      !  public :: nek_system_torus_upo_2Dh, nek_jacobian_torus_upo_2Dh
+      ! 2Dh systems and Jacobians
+         public :: nek_system_2Dh_axisym, nek_jacobian_2Dh_axisym
+         public :: nek_system_torus_upo_2Dh, nek_jacobian_torus_upo_2Dh
+         public :: upo_2Dh_nsteps_min
 
-      ! Flow-rate Newton                                                    ! phase 3-4
-      !  public :: steady_flowrate_newton
-      !  public :: unsteady_flowrate_newton
+      ! Flow-rate Newton and helpers
+         public :: steady_flowrate_newton
+         public :: warmup_torus_2Dh
+         public :: shift_mflow_phase_upo
+         public :: unsteady_flowrate_newton
 
-      ! 2Dh temporal Fourier series (postprocessing)                        ! phase 4
-      !  public :: tfft_f2d, tfft_p2d
-      !  public :: tfft_baseflow, tfft_perturbation
+      ! Orbit files (write, read back as a replayable trajectory, sidecar)
+         public :: t2Dh_orbit_trajectory, t2Dh_orbit_write, t2Dh_read_sidecar
+         public :: t2Dh_orbit_base
+
+      ! 2Dh temporal Fourier series (postprocessing)
+         public :: tfft_f2d, tfft_p2d
+         public :: tfft_baseflow, tfft_perturbation
 
       ! 3D helix / torus (neklab_helix): decision pending (PLAN.md, item 8)
       !  public :: nek_system_torus, nek_jacobian_torus

@@ -22,10 +22,10 @@
       !! use the core exptA_temp_linop. The planar operator refuses it.
       !!
       !! Floquet. The monodromy operator of a pulsatile orbit at wavenumber
-      !! alpha: init(bf) records one period of the nonlinear flow from bf (the
-      !! converged orbit of unsteady_flowrate_newton) with the core trajectory;
-      !! matvec / rmatvec replay it with the recorded time steps. The orbit
-      !! files of the origin (Floquet in a fresh job) return in phase 4b.
+      !! alpha, replayed with the recorded time steps. The orbit comes either
+      !! from the orbit files of an earlier job (attach: the usual split, Newton
+      !! with lpert = 1, Floquet with lpert = 2) or from one period recorded
+      !! here from the converged state (init(bf)).
       !!
       !! lpert (SIZE) decides: lpert = 1 for the real operator, lpert = 2 for the
       !! complex ones (setup_nek forces npert = lpert). A real alpha = 0 run and
@@ -38,6 +38,7 @@
       !!    call op%init()
       !!
       !!    floq%alpha = ...
+      !!    call floq%attach()               ! orbit files n<base>NNN.fld, or
       !!    call floq%init(bf)               ! records one period from bf
       !!
       !! Restarts: none. Vectors are used without restart storage (init()).
@@ -76,11 +77,13 @@
             module subroutine init_exptA_2Dh_axisym_real(self)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
             end subroutine
+
             module subroutine exptA_2Dh_axisym_matvec_real(self, vec_in, vec_out)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
+            
             module subroutine exptA_2Dh_axisym_rmatvec_real(self, vec_in, vec_out)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -112,11 +115,13 @@
             module subroutine init_exptA_2Dh_axisym(self)
                class(exptA_2Dh_axisym_linop), intent(inout) :: self
             end subroutine
+
             module subroutine exptA_2Dh_axisym_matvec(self, vec_in, vec_out)
                class(exptA_2Dh_axisym_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
+
             module subroutine exptA_2Dh_axisym_rmatvec(self, vec_in, vec_out)
                class(exptA_2Dh_axisym_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
@@ -148,11 +153,13 @@
             module subroutine init_exptA_2Dh_planar(self)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
             end subroutine
+
             module subroutine exptA_2Dh_planar_matvec(self, vec_in, vec_out)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
+
             module subroutine exptA_2Dh_planar_rmatvec(self, vec_in, vec_out)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
@@ -175,6 +182,7 @@
          contains
             private
             procedure, pass(self), public :: init => init_floquet_2Dh_axisym
+            procedure, pass(self), public :: attach => attach_floquet_2Dh_axisym
             procedure, pass(self), public :: matvec => floquet_2Dh_axisym_matvec
             procedure, pass(self), public :: rmatvec => floquet_2Dh_axisym_rmatvec
          end type floquet_2Dh_axisym_linop
@@ -188,11 +196,21 @@
                real(dp), optional, intent(in) :: tol
       !! Nek tolerances of the recording pass. Default: param(22).
             end subroutine
+
+            module subroutine attach_floquet_2Dh_axisym(self, prefix, base)
+               class(floquet_2Dh_axisym_linop), intent(inout) :: self
+               character(len=1), optional, intent(in) :: prefix
+      !! Prefix of the orbit files. Default 'n'.
+               character(len=*), optional, intent(in) :: base
+      !! File stem. Default '2d'//session.
+            end subroutine
+
             module subroutine floquet_2Dh_axisym_matvec(self, vec_in, vec_out)
                class(floquet_2Dh_axisym_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
+
             module subroutine floquet_2Dh_axisym_rmatvec(self, vec_in, vec_out)
                class(floquet_2Dh_axisym_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in

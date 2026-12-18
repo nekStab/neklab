@@ -73,11 +73,13 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine
+
             module subroutine jac_direct_map_2Dh_axisym(self, vec_in, vec_out)
                class(nek_jacobian_2Dh_axisym), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
+
             module subroutine jac_adjoint_map_2Dh_axisym(self, vec_in, vec_out)
                class(nek_jacobian_2Dh_axisym), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -113,11 +115,13 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine
+
             module subroutine jac_direct_map_torus_upo_2Dh(self, vec_in, vec_out)
                class(nek_jacobian_torus_upo_2Dh), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
+            
             module subroutine jac_adjoint_map_torus_upo_2Dh(self, vec_in, vec_out)
                class(nek_jacobian_torus_upo_2Dh), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in

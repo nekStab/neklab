@@ -1,6 +1,6 @@
-submodule(neklab_2Dh_systems) fixed_point_2Dh_axisym
-      !! Steady 2Dh axisymmetric map at fixed time step (origin settings:
-      !! recompute_dt = .false., CFL target 0.4, Nek tolerances 0.1*atol).
+      submodule(neklab_2Dh_systems) fixed_point_2Dh_axisym
+      !! Steady 2Dh axisymmetric map and its Jacobian, fixed time step.
+      !! Origin settings: CFL target 0.4, Nek tolerances 0.1*atol.
          implicit none
          real(dp), parameter :: cfl_limit = 0.4_dp
          real(dp), parameter :: tol_fact = 0.1_dp
@@ -24,12 +24,15 @@ submodule(neklab_2Dh_systems) fixed_point_2Dh_axisym
       ! Integrate the nonlinear equations forward.
                time = 0.0_dp
                do istep = 1, nsteps
+                  call neklab_timer_start(t_axisym_nl_step)
                   call nek_advance_2Dh_axisym_nl()
+                  call neklab_timer_stop(t_axisym_nl_step)
                end do
       ! Copy the final solution to vector.
                call nek2vec(vec_out, vx, vy, vz, pr, t)
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
+               call neklab_timer_dump('F', eval=self%get_eval_counter(), nsteps=nsteps)
             class default
                call type_error('vec_out', 'nek_dvector', 'INOUT', this_module, this_procedure)
             end select
@@ -39,11 +42,15 @@ submodule(neklab_2Dh_systems) fixed_point_2Dh_axisym
          end procedure nonlinear_map_2Dh_axisym
 
          module procedure jac_direct_map_2Dh_axisym
-         call jacobian_map(self%X, vec_in, vec_out, .false., 'jac_direct_map_2Dh_axisym')
+         call jacobian_map(self%X, vec_in, vec_out, .false.,
+     &                     'jac_direct_map_2Dh_axisym')
+         call neklab_timer_dump('J', matvec=self%get_counter(.false.), nsteps=nsteps)
          end procedure jac_direct_map_2Dh_axisym
 
          module procedure jac_adjoint_map_2Dh_axisym
-         call jacobian_map(self%X, vec_in, vec_out, .true., 'jac_adjoint_map_2Dh_axisym')
+         call jacobian_map(self%X, vec_in, vec_out, .true.,
+     &                     'jac_adjoint_map_2Dh_axisym')
+         call neklab_timer_dump('JT', rmatvec=self%get_counter(.true.), nsteps=nsteps)
          end procedure jac_adjoint_map_2Dh_axisym
 
          subroutine jacobian_map(X, vec_in, vec_out, trans, this_procedure)
