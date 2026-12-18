@@ -32,7 +32,7 @@ exponential_propagator_2Dh.o
 # --- systems/: parent, then submodules
 neklab_2Dh_systems.o
 fixed_point_2Dh_axisym.o
-# periodic_orbit_torus_2Dh.o   # phase 4
+periodic_orbit_torus_2Dh.o
 
 # --- drivers and post-processing
 # t2Dh_tfft_run.o   # phase 4

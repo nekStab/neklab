@@ -41,7 +41,7 @@ $(OBJDIR)/exponential_propagator_2Dh.o	:$(P2DH)/linops/exponential_propagator_2D
 # --- systems/
 $(OBJDIR)/neklab_2Dh_systems.o	:$(P2DH)/systems/neklab_2Dh_systems.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 $(OBJDIR)/fixed_point_2Dh_axisym.o	:$(P2DH)/systems/fixed_point_2Dh_axisym.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o	;$(FC) -c $(FL2) $< -o $@
-# $(OBJDIR)/periodic_orbit_torus_2Dh.o	:$(P2DH)/systems/periodic_orbit_torus_2Dh.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/periodic_orbit_torus_2Dh.o	:$(P2DH)/systems/periodic_orbit_torus_2Dh.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@
 
 # --- drivers and post-processing
 # $(OBJDIR)/t2Dh_tfft_run.o	:$(P2DH)/torus_2Dh/t2Dh_tfft_run.f90 $(OBJDIR)/t2Dh_tfft.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/t2Dh_orbit.o	;$(FC) -c $(FL2) $< -o $@

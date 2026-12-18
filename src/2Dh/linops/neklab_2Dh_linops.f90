@@ -1,11 +1,13 @@
       module neklab_2Dh_linops
-      !! Linear operators of the 2Dh package: exponential propagators exp(tau A)
-      !! of the linearised 2Dh equations. Declarations only; the code is in the
-      !! submodule exponential_propagator_2Dh.
+      !! Linear operators of the 2Dh package. Declarations only; the code is in
+      !! the submodules.
       !!
       !!    exptA_2Dh_axisym_linop_real   real,    alpha = 0       nek_dvector, lpert = 1
       !!    exptA_2Dh_axisym_linop        complex, any alpha       nek_zvector, lpert = 2
       !!    exptA_2Dh_planar_linop        complex, betaz /= 0      nek_zvector, lpert = 2
+      !!                                  -> exponential_propagator_2Dh.f90
+      !!    floquet_2Dh_axisym_linop      complex, any alpha       nek_zvector, lpert = 2
+      !!                                  -> floquet_operator_2Dh.f90
       !!
       !! Axisymmetric (torus, helix). The real operator is the alpha = 0 problem
       !! in real arithmetic: the Jacobian of the base-flow Newton solves and the
@@ -19,6 +21,12 @@
       !! Planar. betaz = 0 is a plain 2D problem with w as a linearised scalar:
       !! use the core exptA_temp_linop. The planar operator refuses it.
       !!
+      !! Floquet. The monodromy operator of a pulsatile orbit at wavenumber
+      !! alpha: init(bf) records one period of the nonlinear flow from bf (the
+      !! converged orbit of unsteady_flowrate_newton) with the core trajectory;
+      !! matvec / rmatvec replay it with the recorded time steps. The orbit
+      !! files of the origin (Floquet in a fresh job) return in phase 4b.
+      !!
       !! lpert (SIZE) decides: lpert = 1 for the real operator, lpert = 2 for the
       !! complex ones (setup_nek forces npert = lpert). A real alpha = 0 run and
       !! a complex run need separate builds; the complex operator at alpha = 0
@@ -29,11 +37,15 @@
       !!    op%tau = ...; op%alpha = ...; op%baseflow = bf
       !!    call op%init()
       !!
+      !!    floq%alpha = ...
+      !!    call floq%init(bf)               ! records one period from bf
+      !!
       !! Restarts: none. Vectors are used without restart storage (init()).
          use LightKrylov, only: dp
          use LightKrylov, only: abstract_linop_rdp, abstract_vector_rdp
          use LightKrylov, only: abstract_linop_cdp, abstract_vector_cdp
          use neklab_vectors, only: nek_dvector, nek_zvector
+         use neklab_trajectory, only: nek_trajectory
          implicit none
          private
 
@@ -59,6 +71,23 @@
             procedure, pass(self), public :: rmatvec => exptA_2Dh_axisym_rmatvec_real
          end type exptA_2Dh_axisym_linop_real
 
+         interface
+      ! exponential_propagator_2Dh.f90
+            module subroutine init_exptA_2Dh_axisym_real(self)
+               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
+            end subroutine
+            module subroutine exptA_2Dh_axisym_matvec_real(self, vec_in, vec_out)
+               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+            module subroutine exptA_2Dh_axisym_rmatvec_real(self, vec_in, vec_out)
+               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+         interface
+
       !---------------------------------------------------
       !-----     AXISYMMETRIC, COMPLEX (any alpha)   -----
       !---------------------------------------------------
@@ -79,9 +108,21 @@
             procedure, pass(self), public :: rmatvec => exptA_2Dh_axisym_rmatvec
          end type exptA_2Dh_axisym_linop
 
-         type, extends(exptA_2Dh_axisym_linop), public :: exptA_2Dh_axisym_torsion_linop
-      !! Alias of exptA_2Dh_axisym_linop (torsion is automatic). Deprecated.
-         end type exptA_2Dh_axisym_torsion_linop
+         interface
+            module subroutine init_exptA_2Dh_axisym(self)
+               class(exptA_2Dh_axisym_linop), intent(inout) :: self
+            end subroutine
+            module subroutine exptA_2Dh_axisym_matvec(self, vec_in, vec_out)
+               class(exptA_2Dh_axisym_linop), intent(inout) :: self
+               class(abstract_vector_cdp), intent(in) :: vec_in
+               class(abstract_vector_cdp), intent(inout) :: vec_out
+            end subroutine
+            module subroutine exptA_2Dh_axisym_rmatvec(self, vec_in, vec_out)
+               class(exptA_2Dh_axisym_linop), intent(inout) :: self
+               class(abstract_vector_cdp), intent(in) :: vec_in
+               class(abstract_vector_cdp), intent(inout) :: vec_out
+            end subroutine
+         interface
 
       !---------------------------------------------------
       !-----     PLANAR, COMPLEX (betaz /= 0)        -----
@@ -103,39 +144,7 @@
             procedure, pass(self), public :: rmatvec => exptA_2Dh_planar_rmatvec
          end type exptA_2Dh_planar_linop
 
-      !--------------------------------------------------------------------
-      !-----     INTERFACES: exponential_propagator_2Dh.f90           -----
-      !--------------------------------------------------------------------
-
          interface
-            module subroutine init_exptA_2Dh_axisym_real(self)
-               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-            end subroutine
-            module subroutine exptA_2Dh_axisym_matvec_real(self, vec_in, vec_out)
-               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-            end subroutine
-            module subroutine exptA_2Dh_axisym_rmatvec_real(self, vec_in, vec_out)
-               class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-            end subroutine
-
-            module subroutine init_exptA_2Dh_axisym(self)
-               class(exptA_2Dh_axisym_linop), intent(inout) :: self
-            end subroutine
-            module subroutine exptA_2Dh_axisym_matvec(self, vec_in, vec_out)
-               class(exptA_2Dh_axisym_linop), intent(inout) :: self
-               class(abstract_vector_cdp), intent(in) :: vec_in
-               class(abstract_vector_cdp), intent(inout) :: vec_out
-            end subroutine
-            module subroutine exptA_2Dh_axisym_rmatvec(self, vec_in, vec_out)
-               class(exptA_2Dh_axisym_linop), intent(inout) :: self
-               class(abstract_vector_cdp), intent(in) :: vec_in
-               class(abstract_vector_cdp), intent(inout) :: vec_out
-            end subroutine
-
             module subroutine init_exptA_2Dh_planar(self)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
             end subroutine
@@ -146,6 +155,46 @@
             end subroutine
             module subroutine exptA_2Dh_planar_rmatvec(self, vec_in, vec_out)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
+               class(abstract_vector_cdp), intent(in) :: vec_in
+               class(abstract_vector_cdp), intent(inout) :: vec_out
+            end subroutine
+         interface
+
+      !---------------------------------------------------
+      !-----     FLOQUET, AXISYMMETRIC (any alpha)   -----
+      !---------------------------------------------------
+
+         type, extends(abstract_linop_cdp), public :: floquet_2Dh_axisym_linop
+            real(dp) :: alpha = 0.0_dp
+      !! Wavenumber of the perturbation.
+            real(dp) :: tau = 0.0_dp
+      !! Period of the recorded orbit (set by init).
+            class(nek_trajectory), allocatable :: orbit
+      !! The recorded orbit (set by init). Read-only for callers.
+            logical, private :: is_set = .false.
+         contains
+            private
+            procedure, pass(self), public :: init => init_floquet_2Dh_axisym
+            procedure, pass(self), public :: matvec => floquet_2Dh_axisym_matvec
+            procedure, pass(self), public :: rmatvec => floquet_2Dh_axisym_rmatvec
+         end type floquet_2Dh_axisym_linop
+
+         interface
+      ! floquet_operator_2Dh.f90
+            module subroutine init_floquet_2Dh_axisym(self, bf, tol)
+               class(floquet_2Dh_axisym_linop), intent(inout) :: self
+               type(nek_dvector), intent(in) :: bf
+      !! A point on the orbit (t = 0): the converged orbit of the Newton solve.
+               real(dp), optional, intent(in) :: tol
+      !! Nek tolerances of the recording pass. Default: param(22).
+            end subroutine
+            module subroutine floquet_2Dh_axisym_matvec(self, vec_in, vec_out)
+               class(floquet_2Dh_axisym_linop), intent(inout) :: self
+               class(abstract_vector_cdp), intent(in) :: vec_in
+               class(abstract_vector_cdp), intent(inout) :: vec_out
+            end subroutine
+            module subroutine floquet_2Dh_axisym_rmatvec(self, vec_in, vec_out)
+               class(floquet_2Dh_axisym_linop), intent(inout) :: self
                class(abstract_vector_cdp), intent(in) :: vec_in
                class(abstract_vector_cdp), intent(inout) :: vec_out
             end subroutine
