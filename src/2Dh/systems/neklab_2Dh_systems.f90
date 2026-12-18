@@ -3,7 +3,7 @@
       !! LightKrylov. Declarations only; the code is in the submodules.
       !!
       !!    nek_system_2Dh_axisym / nek_jacobian_2Dh_axisym    fixed_point_2Dh_axisym
-      !!    nek_system_2Dh  / nek_jacobian_2Dh     fixed_point_2Dh
+      !!    nek_system_upo_2Dh    / nek_jacobian_upo_2Dh       periodic_orbit_2Dh
       !!
       !! One map, the steady map of the axisymmetric 2Dh equations,
       !!

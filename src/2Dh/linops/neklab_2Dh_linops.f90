@@ -14,9 +14,7 @@
       !! cheap way to the axisymmetric eigenvalues. The complex operator takes any
       !! alpha; at alpha = 0 every slot coupling vanishes and it runs Re and Im
       !! as two independent real problems (wavenumber sweeps through 0, Floquet).
-      !! Torsion is picked up from the solver (set_torsion_2Dh): there is no
-      !! separate torsion operator any more; exptA_2Dh_axisym_torsion_linop is
-      !! kept as an alias of the complex operator for existing case files.
+      !! Torsion is picked up from the solver (set_torsion_2Dh).
       !!
       !! Planar. betaz = 0 is a plain 2D problem with w as a linearised scalar:
       !! use the core exptA_temp_linop. The planar operator refuses it.

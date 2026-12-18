@@ -10,7 +10,7 @@
       !!
       !! There is no bordered vector: the forcing is NOT part of the Newton
       !! unknown. It is driven by the segregated outer iteration in
-      !! neklab_analysis_torus_2Dh, which is why nothing here is exposed to
+      !! neklab_2Dh_analysis, which is why nothing here is exposed to
       !! neklab_vectors and why this module is free to sit above
       !! neklab_nek_setup in the dependency graph.
       !!

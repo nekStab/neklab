@@ -23,12 +23,6 @@
       !! 'implicit none' is essential: without it, a public name that no module
       !! defines silently becomes a local variable. With it, compiling this file
       !! lists every name below that the package does not provide.
-      !!
-      !! Status 2026-12-18: the whole 2Dh path of the origin is ported: solver,
-      !! t2Dh, utils, timing, propagators (step 1), steady system and driver
-      !! (phase 3), pulsatile system and driver, Floquet operator, orbit files
-      !! and temporal Fourier post-processing (phase 4). The 3D helix path is
-      !! not part of the package (PLAN.md, item 8).
          use neklab_timing
          use neklab_2Dh_utils
          use neklab_2Dh_planar, only: init_2Dh_planar
@@ -98,9 +92,4 @@
          public :: tfft_f2d, tfft_p2d
          public :: tfft_baseflow, tfft_perturbation
 
-      ! 3D helix / torus (neklab_helix): decision pending (PLAN.md, item 8)
-      !  public :: nek_system_torus, nek_jacobian_torus
-      !  public :: nek_system_upo, nek_jacobian_upo
-      !  public :: linear_stability_analysis_periodic_orbit
-      !  public :: mflow_newton, shift_mflow_phase_torus, compute_nonlinear_period_torus
       end module neklab_2Dh
