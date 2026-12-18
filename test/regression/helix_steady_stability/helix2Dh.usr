@@ -1,0 +1,263 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- helix (torsion), stability of the steady flow
+c     (axisymmetric 2Dh operator at alpha = alphas, torsion from the
+c     geometry; direct and adjoint)
+c
+c     full: Krylov from noise, nev modes (the example)
+c     fast: from the reference leading modes (x0r/x0i, y0r/y0i), 1 mode
+c
+c     Reports the eigenvalues (continuous time), their residuals, and the
+c     amplitude error of the leading mode against ref_<dir|adj>1_re/_im.fld
+c     when they exist. Check: the leading adjoint eigenvalue is the complex
+c     conjugate of the direct one.
+c
+c     SIZE: lpert = 2.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff =0.0d0
+      utrans=0.0d0
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,ieg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,ieg
+      ffx = 0.0_dp
+      ffy = 0.0_dp
+      ffz = 0.0_dp
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,ieg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,ieg
+      qvol   = 0.0_dp
+      call neklab_source(qvol, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_2Dh
+      use neklab_test_helpers
+      implicit none
+      include "SIZE"
+      include "TOTAL"
+
+c     ---- Settings -----------------------------------------------------
+      integer  :: kdim     = 128
+      integer  :: nev      = 1          ! full: 4 (the example)
+      logical  :: use_IG   = .true.     ! full: .false. (the example)
+      real(dp) :: alphas   = 25.0_dp    ! azimuthal wavenumber
+      real(dp) :: conj_tol = 1.0e-6_dp  ! |lambda_adj - conj(lambda_dir)|
+c     -------------------------------------------------------------------
+
+      ! State vectors
+      type(nek_dvector), allocatable :: bf
+      type(exptA_2Dh_axisym_linop), allocatable :: exptA
+      type(nek_zvector), allocatable :: eigvecs(:), x0
+      complex(dp), allocatable :: eigvals(:)
+      real(dp), allocatable :: residuals(:)
+      complex(dp) :: lambda1(2)
+      integer :: info, imode
+      logical :: if_adjoint, have_re, have_im
+      character(len=3) :: file_prefix
+      character(len=128) :: fre, fim, msg
+
+      if (istep.eq.0) then
+         call log_section('eigs test settings (helix)')
+         call log_setting('kdim', kdim)
+         call log_setting('nev', nev)
+         call log_setting('use_IG', use_IG)
+         call log_setting('alphas', alphas)
+         call log_setting('conj_tol', conj_tol)
+
+         allocate (eigvecs(nev), bf, x0)
+         call bf%init(); call x0%init()
+         call nek_init_basis(eigvecs)
+
+         ! set up timers (Lightkrylov + neklab)
+         call neklab_initialize_timers(if_csv_out = .true.)
+
+         ! Load baseflow
+         call load_fld('BF.fld U P T')
+         call nek2vec(bf, vx, vy, vz, pr, t)
+
+         ! Exponential propagator.
+         allocate(exptA)
+         exptA%tau      = 1.0_dp
+         exptA%alpha    = alphas
+         exptA%baseflow = bf
+         call exptA%init()
+
+         do imode = 1, 2
+            if_adjoint = (imode == 2)
+            file_prefix = merge('dir', 'adj', imode == 1)
+            call nek_log_message('!-----------------|', 'main')
+            if (if_adjoint) then
+               call nek_log_message('!     ADJOINT     |', 'main')
+            else
+               call nek_log_message('!      DIRECT     |', 'main')
+            end if
+            call nek_log_message('!-----------------|', 'main')
+
+            call zero_basis(eigvecs)
+            if (use_IG) then
+               ! Load initial guess
+               call load_fld(merge('x0r.fld U P T', 'y0r.fld U P T', imode == 1))
+               call nek2vec(x0%re, vx, vy, vz, pr, t)
+               call load_fld(merge('x0i.fld U P T', 'y0i.fld U P T', imode == 1))
+               call nek2vec(x0%im, vx, vy, vz, pr, t)
+               call eigs(exptA, eigvecs, eigvals, residuals, info, kdim=kdim, x0=x0,
+     &                   transpose=if_adjoint, write_intermediate=.true.)
+            else
+               call eigs(exptA, eigvecs, eigvals, residuals, info, kdim=kdim,
+     &                   transpose=if_adjoint, write_intermediate=.true.)
+            end if
+            ! Transform eigenspectrum to continuous-time representation.
+            eigvals = log(eigvals)/exptA%tau
+            lambda1(imode) = eigvals(1)
+            ! Save eigenspectrum to disk.
+            call save_eigenspectrum(eigvals, residuals, trim(file_prefix)//"_eigenspectrum.npy")
+            ! Export eigenfunctions to disk.
+            call outpost_nek(eigvecs(:nev), file_prefix)
+            ! rename eigs
+            if (nid == 0) call rename('eigs_output.txt', file_prefix//'_eigs_output.txt')
+
+            ! results
+            call report_eigs(file_prefix, eigvals(1:nev), residuals(1:nev))
+            fre = 'ref_'//file_prefix//'1_re.fld'
+            fim = 'ref_'//file_prefix//'1_im.fld'
+            inquire(file=trim(fre), exist=have_re)
+            inquire(file=trim(fim), exist=have_im)
+            if (have_re .and. have_im) then
+               call report(file_prefix//'_mode_amp_err',
+     &                     zmode_amp_error(eigvecs(1), trim(fre)//' U P T',
+     &                                     trim(fim)//' U P T'))
+            end if
+         end do
+
+         ! adjoint eigenvalue = conj(direct eigenvalue)
+         write(msg, '(A,ES9.2,A,ES9.2)') '|lambda_adj - conj(lambda_dir)| ',
+     &        abs(lambda1(2) - conjg(lambda1(1))), ' > ', conj_tol
+         call check('eigs_2Dh.adjoint_conjugate',
+     &              abs(lambda1(2) - conjg(lambda1(1))) <= conj_tol,
+     &              tol=conj_tol, info=msg)
+
+         ! Finalize timers (lightkrylov + neklab)
+         call neklab_finalize_timers()
+
+         call bf%free(); call x0%free()
+         call nek_free_basis(eigvecs)
+         call tests_completed()
+      end if
+      return
+      end
+c----------------------------------------------------------------------------------
+      subroutine userbc(i,j,k,iside,eg)
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,iside,eg
+      if (JP.eq.0) then ! velocity
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         else           ! perturbation
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         endif
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(i,j,k,eg)
+      use neklab_t2Dh, only: t2Dh
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,eg
+      real :: r2, rr, zz
+      if (jp == 0) then
+         zz = x
+         rr = y - t2Dh%get_curv_radius()
+         r2 = zz**2 + rr**2
+         temp = 2.0d0*(1.0d0 - r2)                  ! Hagen-Poiseuille, bulk 1
+         ux = 0.05d0*(1.0d0 - r2)*sin(3.0d0*zz)     ! small secondary flow (exercises G2)
+         uy = 0.05d0*(1.0d0 - r2)*cos(2.0d0*rr)
+      else             ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+      endif
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      integer :: e, ifc
+
+      call setbc(1,1,'W  ')
+      call setbc(1,2,'t  ')
+      do e = 1, nelv
+         do ifc = 1, 4
+            if (cbc(ifc,e,1) == 'W  ' .and. ccurve(ifc,e) == 'm') then
+               ccurve(ifc,e) = 'C'
+               curve(1,ifc,e) = 1.0d0
+               curve(2,ifc,e) = 0.0d0
+               curve(3,ifc,e) = 0.0d0
+            end if
+         end do
+      end do
+
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use stdlib_logger, only: debug_level, information_level
+      use LightKrylov_Logger
+      use neklab
+      use neklab_2Dh
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      ! geometry parameters (the only place they are set)
+      real(dp) :: delta       = 0.1_dp
+      real(dp) :: radius      = 1.0_dp
+      real(dp) :: lambda      = 1.0_dp
+      real(dp) :: z_c         = 0.0_dp
+      real(dp) :: R
+      integer :: ntot
+      ! Setup logger
+      call logger_setup(nio=0, log_level=information_level, log_stdout=.false., log_timestamp=.true.)
+
+      ntot = lx1*ly1*lz1*nelv
+      R = 1.0_dp/delta - 2.0_dp*radius
+      call cadd(ym1, R, ntot)
+
+      param(59) = 1.0_dp
+      call geom_reset(1) ! reset geometry and WEIGHTS!
+
+      ! Initialize type, set geometry and compute forcing distribution
+      call t2Dh%init_geom(radius, delta, lambda=lambda, axial_centre=z_c, verbose=.true.)
+      call enable_axisym_curvature_terms()
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end
+c-----------------------------------------------------------------------

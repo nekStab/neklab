@@ -1,0 +1,261 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- helix (torsion), Newton for the steady flow at a
+c     prescribed flow rate (steady_flowrate_newton, nek_system_2Dh_axisym)
+c
+c     full: from useric (Hagen-Poiseuille + small secondary flow)
+c     fast: from BF.fld (the reference) + noise
+c     Both then run the example's n_warmup evaluations (with wrm outposts)
+c     and the inexact Newton.
+c
+c     Reports the converged forcing dpds, the flow rate, the norm of the
+c     base flow, the number of residual evaluations, and bf_error against
+c     ref_BF.fld when it exists. Check: the flow rate reached its target.
+c     The converged base flow is BFQhelix2Dh0.f00001.
+c
+c     SIZE: lpert = 1.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff =0.0d0
+      utrans=0.0d0
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,ieg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,ieg
+      ffx = 0.0_dp
+      ffy = 0.0_dp
+      ffz = 0.0_dp
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,ieg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,ieg
+      qvol   = 0.0_dp
+      call neklab_source(qvol, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_nek_setup, only: nek_log_message
+      use neklab_2Dh
+      use neklab_test_helpers
+      implicit none
+      include "SIZE"
+      include "TOTAL"
+
+c     ---- Settings -----------------------------------------------------
+      logical  :: if_load_BF   = .true.         ! full: .false. (useric)
+      real(dp) :: eps_norm     = 1e-08_dp       ! noise; full: 0
+      real(dp) :: flow_tol     = 1.0e-5_dp      ! check: |Q - Q_target|/Q_target
+c     -------------------------------------------------------------------
+
+      ! System for which we seek a fixed point
+      type(nek_system_2Dh_axisym), allocatable :: sys
+      ! State vectors
+      type(nek_dvector), allocatable :: bf, eps
+      ! flow parameters
+      real(dp), parameter :: dp0ds = 0.1916838629_dp
+      character(len=128) :: msg
+      real(dp) :: dpds
+      real(dp), parameter :: Q_target = 1.0_dp
+      integer :: info, i
+      real(dp) :: rnorm, ubar, umax, Q, err, refnorm
+      real(dp), external :: glamax
+      logical :: have_ref
+
+      ! parameters
+      real(dp) ::            tol_nwt      = 1e-8_dp
+      real(dp) ::            tol_mf       = 1e-6_dp
+      integer,  parameter :: tol_mode     = 2
+      integer,  parameter :: maxiter      = 100
+      integer,  parameter :: n_warmup     = 10
+
+      if (istep.eq.0) then
+         call log_section('newton test settings (helix, steady)')
+         call log_setting('if_load_BF', if_load_BF)
+         call log_setting('eps_norm', eps_norm)
+         call log_setting('tol_nwt', tol_nwt)
+         call log_setting('tol_mf', tol_mf)
+         call log_setting('flow_tol', flow_tol)
+
+         allocate(bf, eps)
+         call bf%init(); call eps%init()
+
+         ! set up timers (Lightkrylov + neklab)
+         call neklab_initialize_timers(if_csv_out = .true.)
+
+         ! load initial guess (which is a fixed point): fast; full: useric
+         if (if_load_BF) call load_fld('BF.fld')
+         call nek2vec(bf, vx, vy, vz, pr, t)
+
+         ! add a bit of noise to challenge the Newton solver
+         call eps%rand()
+         call bf%axpby(eps_norm, eps, 1.0_dp)
+
+         ! define system
+         sys = nek_system_2Dh_axisym()
+         sys%jacobian = nek_jacobian_2Dh_axisym()
+         sys%jacobian%X = bf
+
+         ! ensure that the initial condition is a solution of Navier-Stokes
+         call t2Dh%set_dpds([dp0ds])
+         call t2Dh%init_flow([dp0ds])
+
+         ! ensure that the initial condition is a solution of Navier-Stokes
+         do i = 1, n_warmup
+            call sys%response(bf, eps, tol_nwt)
+            rnorm = eps%norm()
+            call bf%add(eps)
+            ubar = t2Dh%ubar()
+            umax = glamax(t,lx1*ly1*lz1*nelv)
+            write(msg, '(A,I03,3(A,E18.9))') 'step', i,', rnorm:',rnorm,' ubar:', ubar, ' umax:',umax
+            call nek_log_message(msg, 'main')
+            call outpost_nek(bf, 'wrm')
+         end do
+
+         ! newton iteration
+         dpds = dp0ds
+         call steady_flowrate_newton(sys, bf, dpds, Q_target, tol_nwt, tol_mf,
+     &                                     tol_mode, maxiter, if_inexact=.true.)
+
+         ! results
+         call vec2nek(vx, vy, vz, pr, t, bf)
+         Q = t2Dh%ubar()
+         call report('dpds', dpds)
+         call report('flow_rate', Q)
+         call report('bf_norm', bf%norm())
+         call report('newton_residual_evals', real(sys%get_eval_counter(), dp))
+         err = abs(Q - Q_target)/abs(Q_target)
+         write(msg, '(A,ES9.2,A,ES9.2)') '|Q - Q_target|/Q_target ', err, ' > ', flow_tol
+         call check('newton_2Dh.flowrate_reached', err <= flow_tol, tol=flow_tol,
+     &              info=msg)
+
+         ! error against the reference base flow
+         inquire(file='ref_BF.fld', exist=have_ref)
+         if (have_ref) then
+            call load_dvec('ref_BF.fld', eps)
+            refnorm = eps%norm()
+            call eps%sub(bf)
+            call report('bf_error', eps%norm()/refnorm)
+         end if
+
+         ! Finalize timers (lightkrylov + neklab)
+         call neklab_finalize_timers(system=sys, linop=sys%jacobian)
+
+         call bf%free(); call eps%free()
+         deallocate(bf, eps)
+         call tests_completed()
+      end if
+      return
+      end
+c----------------------------------------------------------------------------------
+      subroutine userbc(i,j,k,iside,eg)
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,iside,eg
+      if (JP.eq.0) then ! velocity
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         else           ! perturbation
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         endif
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(i,j,k,eg)
+      use neklab_t2Dh, only: t2Dh
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,eg
+      real :: r2, rr, zz
+      if (jp == 0) then
+         zz = x
+         rr = y - t2Dh%get_curv_radius()
+         r2 = zz**2 + rr**2
+         temp = 2.0d0*(1.0d0 - r2)                  ! Hagen-Poiseuille, bulk 1
+         ux = 0.05d0*(1.0d0 - r2)*sin(3.0d0*zz)     ! small secondary flow (exercises G2)
+         uy = 0.05d0*(1.0d0 - r2)*cos(2.0d0*rr)
+      else             ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+      endif
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      integer :: e, ifc
+
+      call setbc(1,1,'W  ')
+      call setbc(1,2,'t  ')
+      do e = 1, nelv
+         do ifc = 1, 4
+            if (cbc(ifc,e,1) == 'W  ' .and. ccurve(ifc,e) == 'm') then
+               ccurve(ifc,e) = 'C'
+               curve(1,ifc,e) = 1.0d0
+               curve(2,ifc,e) = 0.0d0
+               curve(3,ifc,e) = 0.0d0
+            end if
+         end do
+      end do
+
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use stdlib_logger, only: debug_level, information_level
+      use LightKrylov_Logger
+      use neklab
+      use neklab_2Dh
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      ! geometry parameters (the only place they are set)
+      real(dp) :: delta       = 0.1_dp
+      real(dp) :: radius      = 1.0_dp
+      real(dp) :: lambda      = 1.0_dp
+      real(dp) :: z_c         = 0.0_dp
+      real(dp) :: R
+      integer :: ntot
+      ! Setup logger
+      call logger_setup(nio=0, log_level=information_level, log_stdout=.false., log_timestamp=.true., comm=intracomm)
+
+      ntot = lx1*ly1*lz1*nelv
+      R = 1.0_dp/delta - 2.0_dp*radius
+      call cadd(ym1, R, ntot)
+
+      param(59) = 1.0_dp
+      call geom_reset(1) ! reset geometry and WEIGHTS!
+
+      ! Initialize type, set geometry and compute forcing distribution
+      call t2Dh%init_geom(radius, delta, lambda=lambda, axial_centre=z_c, verbose=.true.)
+      call enable_axisym_curvature_terms()
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end
+c-----------------------------------------------------------------------
