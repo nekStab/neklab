@@ -36,8 +36,22 @@
       !  sliver, and keeps the landing steps out of the dt statistics. A horizon
       !  resolved by fewer than upo_2Dh_nsteps_min steps is refused.
       !
+      !  STORAGE
+      !
+      !  baseflow_mode (init): BF_SNAPSHOT [default] keeps every state (exact
+      !  replay); BF_FOURIER keeps a truncated Fourier series of the orbit
+      !  (core nek_fourier_trajectory), much smaller, replayed by
+      !  reconstruction at the recorded times.
+      !
+      !  ADJOINT
+      !
+      !  rmatvec replays the orbit backwards (install with reverse = .true.):
+      !  adjoint step n undoes forward step N-n+1 from the state at its end,
+      !  as the Floquet operator does. Switched on 2026-12-18 (phase 5), with
+      !  the dot-product test of the unit test torus_orbit.
+      !
       !  Ported from the origin (t2Dh_bf_buffer replaced by the core
-      !  trajectory, 2026-12-18). Settings as in the origin: CFL target 0.4,
+      !  trajectory, 2026-12-18). Defaults as in the origin: CFL target 0.4,
       !  Nek tolerances 0.1*atol, n_land = 2, land_factor = 2.5.
       !
       !--------------------------------------------------------------------------
@@ -53,18 +67,49 @@
       !! further steps can consume at most 1.2 + 1.44 = 2.64 times the current
       !! dt; 2.5 leaves no room for an overshoot while engaging as late as
       !! possible.
-         real(dp), parameter :: cfl_upo = 0.4_dp
-         real(dp), parameter :: tol_fact = 0.1_dp
-
-         logical, parameter :: if_upo_adjoint = .false.
-      !! Master switch for the adjoint replay (written out below). Off as in the
-      !! origin. The trajectory replays backwards across storage chunks, which
-      !! was one of the two origin blockers; the other is that the adjoint of
-      !! the torus curvature coupling must be checked. Turn on after the
-      !! non-regression run, with a dot-product test on the Jacobian (PLAN.md,
-      !! phase 5).
-
       contains
+
+      !====================================================================
+      !     SETTINGS
+      !====================================================================
+
+         module procedure init_nek_system_upo_2Dh
+         character(len=*), parameter :: this_procedure = 'init_nek_system_upo_2Dh'
+         character(len=128) :: msg
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+            call set_option('CFL limit', opts%cfl_limit, cfl_2Dh_system_default, SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+            call set_option('newton_tol_factor', opts%newton_tol_factor, newton_tol_factor_2Dh_default, SRC_DEFAULT, m, p, newton_tol_factor)
+      ! storage of the orbit (the mode goes back to BF_SNAPSHOT when omitted)
+            call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)
+            if (opts%baseflow_mode /= BF_SNAPSHOT .and. opts%baseflow_mode /= BF_FOURIER) then
+               write (msg, '(A,I0,A)') 'Unknown baseflow_mode ', opts%baseflow_mode, ' (BF_SNAPSHOT or BF_FOURIER).'
+               call nek_stop_error(msg, m, p)
+            end if
+            call set_option('bf memory budget [MB]', opts%bf_mem_budget_mb, bf_mem_budget_mb_default, SRC_DEFAULT, m, p, bf_mem_budget_mb)
+            if (opts%baseflow_mode == BF_SNAPSHOT) then
+               call set_option('bf disk limit [GB]', opts%bf_disk_max_gb, bf_disk_max_gb_default, SRC_DEFAULT, m, p, bf_disk_max_gb)
+               call set_option('ignore disk limit', opts%bf_ignore_disk_limit, .false., SRC_DEFAULT, m, p, bf_ignore_disk_limit)
+            else
+               call set_option('fourier_kmax', opts%fourier_kmax, bf_fourier_kmax_default, SRC_DEFAULT, m, p, fourier_kmax)
+               call set_option('fourier_tol', opts%fourier_tol, bf_fourier_tol_default, SRC_DEFAULT, m, p, fourier_tol)
+               call set_option('verbose', opts%verbose, .false., SRC_DEFAULT, m, p, verbose)
+            end if
+      ! the storage is (re)built at the next residual evaluation
+            opts%bf_stamp = opts%bf_stamp + 1
+            opts%is_set = .true.
+         end associate
+         end procedure init_nek_system_upo_2Dh
+
+         module procedure sync_jacobian_upo_2Dh
+         character(len=*), parameter :: this_procedure = 'sync_jacobian_upo_2Dh'
+         if (.not. allocated(self%jacobian)) return
+         select type (jac => self%jacobian)
+         type is (nek_jacobian_upo_2Dh)
+            jac%opts = self%opts
+         class default
+            call type_error('self%jacobian', 'nek_jacobian_upo_2Dh', 'INOUT', this_module, this_procedure)
+         end select
+         end procedure sync_jacobian_upo_2Dh
 
       !====================================================================
       !     NONLINEAR RESIDUAL
@@ -73,7 +118,10 @@
          module procedure nonlinear_map_upo_2Dh
          character(len=*), parameter :: this_procedure = 'nonlinear_map_upo_2Dh'
          character(len=256) :: msg
-         real(dp) :: period
+         real(dp) :: period, tol
+         if (.not. self%opts%is_set) call self%init()
+         call self%sync_jacobian()
+         tol = atol*self%opts%newton_tol_factor
          select type (vec_in)
          type is (nek_dvector)
             select type (vec_out)
@@ -82,19 +130,19 @@
             type is (nek_jacobian_upo_2Dh)
                period = t2Dh%get_period()
                if (period <= 0.0_dp) then
-                  call nek_stop_error('Period is not set. The driver must call t2Dh%init_flow '//
-     &               'with a non-zero Womersley number first.', this_module, this_procedure)
+                  msg = 'Period is not set. The driver must call t2Dh%init_flow with a non-zero Womersley number first.'
+                  call nek_stop_error(msg, this_module, this_procedure)
                end if
-               call setup_orbit_storage(jac%orbit)
+               call setup_orbit_storage(jac)
       ! Set the initial condition.
                call vec2nek(vx, vy, vz, pr, t, vec_in)
       ! Set appropriate tolerances and Nek status.
                call setup_nonlinear_solver(variable_dt       = .true.,
      &                                     endtime           = period,
      &                                     solve_temperature = .true.,
-     &                                     cfl_limit         = cfl_upo,
-     &                                     vtol              = atol*tol_fact,
-     &                                     ptol              = atol*tol_fact)
+     &                                     cfl_limit         = self%opts%cfl_limit,
+     &                                     vtol              = tol,
+     &                                     ptol              = tol)
       ! Start the flow-rate accumulator, seeded with the flow rate of the
       ! initial condition (left endpoint of the first step), and the recording.
                call t2Dh%reset_mflow(t2Dh%ubar())
@@ -120,11 +168,9 @@
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
       ! One CSV row for this F evaluation (every timer read there is idle).
-               call neklab_timer_dump('F', eval=self%get_eval_counter(),
-     &                                nsteps=jac%orbit%nsteps())
+               call neklab_timer_dump('F', eval=self%get_eval_counter(), nsteps=jac%orbit%nsteps())
             class default
-               call type_error('self%jacobian', 'nek_jacobian_upo_2Dh', 'INOUT',
-     &                         this_module, this_procedure)
+               call type_error('self%jacobian', 'nek_jacobian_upo_2Dh', 'INOUT', this_module, this_procedure)
             end select
             class default
                call type_error('vec_out', 'nek_dvector', 'INOUT', this_module, this_procedure)
@@ -144,11 +190,6 @@
          end procedure jac_direct_map_upo_2Dh
 
          module procedure jac_adjoint_map_upo_2Dh
-         if (.not. if_upo_adjoint) then
-            call nek_stop_error('rmatvec is not available for the 2Dh periodic-orbit system '//
-     &         'yet (adjoint replay not verified). Use a non-transpose solver (gmres).',
-     &         this_module, 'jac_adjoint_map_upo_2Dh')
-         end if
          call orbit_jacobian_map(self, vec_in, vec_out, .true., 'jac_adjoint_map_upo_2Dh')
          call neklab_timer_dump('JT', rmatvec=self%get_counter(.true.), nsteps=self%orbit%nsteps())
          end procedure jac_adjoint_map_upo_2Dh
@@ -166,17 +207,36 @@
             call t2Dh%accumulate_mflow(t2Dh%ubar(), time, dt)
          end subroutine step_2Dh_nl_mflow
 
-         subroutine setup_orbit_storage(orbit)
-      !! Snapshot storage, built once: velocity and w (scalar 1), default
-      !! memory budget and disk limit (neklab_trajectory).
-            class(nek_trajectory), allocatable, intent(inout) :: orbit
-            if (allocated(orbit)) return
-            allocate (nek_snapshot_trajectory :: orbit)
-            select type (orbit)
-            type is (nek_snapshot_trajectory)
-               call orbit%init(scalars=[1])
+         subroutine setup_orbit_storage(jac)
+      !! Storage of the orbit, (re)built when init changed the settings:
+      !! velocity and w (scalar 1), snapshots or Fourier series.
+            type(nek_jacobian_upo_2Dh), intent(inout) :: jac
+            if (allocated(jac%orbit)) then
+               if (jac%bf_stamp == jac%opts%bf_stamp) return
+               call jac%orbit%clear()
+               deallocate (jac%orbit)
+            end if
+            select case (jac%opts%baseflow_mode)
+            case (BF_FOURIER)
+               allocate (nek_fourier_trajectory :: jac%orbit)
+            case default
+               allocate (nek_snapshot_trajectory :: jac%orbit)
             end select
-            orbit%label = 'orbit_2Dh'
+            select type (orbit => jac%orbit)
+            type is (nek_fourier_trajectory)
+               call orbit%init(kmax             = jac%opts%fourier_kmax, 
+     &                         tol              = jac%opts%fourier_tol,
+     &                         scalars          = [1], 
+     &                         mem_budget_mb    = jac%opts%bf_mem_budget_mb,
+     &                         verbose          = jac%opts%verbose)
+            type is (nek_snapshot_trajectory)
+               call orbit%init(scalars          = [1], 
+     &                         mem_budget_mb    = jac%opts%bf_mem_budget_mb,
+     &                         disk_max_gb      = jac%opts%bf_disk_max_gb,
+     &                         ignore_disk_limit= jac%opts%bf_ignore_disk_limit)
+            end select
+            jac%orbit%label = 'orbit_2Dh'
+            jac%bf_stamp = jac%opts%bf_stamp
          end subroutine setup_orbit_storage
 
          subroutine orbit_jacobian_map(self, vec_in, vec_out, trans, caller)
@@ -187,7 +247,7 @@
             class(abstract_vector_rdp), intent(inout) :: vec_out
             logical, intent(in) :: trans
             character(len=*), intent(in) :: caller
-            real(dp) :: atol
+            real(dp) :: atol, tol, cfl
             integer :: nst
             select type (vec_in)
             type is (nek_dvector)
@@ -195,6 +255,12 @@
                type is (nek_dvector)
                   call require_orbit(self, caller)
                   atol = param(22)
+                  cfl = cfl_2Dh_system_default
+                  tol = newton_tol_factor_2Dh_default
+                  if (self%opts%is_set) then
+                     cfl = self%opts%cfl_limit
+                     tol = self%opts%newton_tol_factor
+                  end if
                   nst = self%orbit%nsteps()
       ! Base flow of the first replay step: sizes the solver setup (CFL). The
       ! time steps themselves are forced by install at every step.
@@ -205,9 +271,9 @@
      &                                     solve_temperature = .true.,
      &                                     variable_dt       = .true.,
      &                                     endtime           = self%orbit%get_period(),
-     &                                     cfl_limit         = cfl_upo,
-     &                                     vtol              = atol*tol_fact,
-     &                                     ptol              = atol*tol_fact)
+     &                                     cfl_limit         = cfl,
+     &                                     vtol              = atol*tol,
+     &                                     ptol              = atol*tol)
       ! Set the initial condition of the linearised solver.
                   call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
       ! Replay: state and recorded dt of each step (reversed for the adjoint).

@@ -2,8 +2,6 @@
 # (make -j1): a module after the modules it uses, a submodule after its parent.
 # Each needs its rule in makefile_ext.
 # A case compiles them only with "2Dh" in its neklab.opts (see app/makeneklab).
-# Commented lines: files still to port (2Dh_optional/PLAN.md, phase 3-4);
-# uncomment here and in makefile_ext when the file exists.
 
 # --- utilities (core only)
 neklab_timing.o
@@ -38,5 +36,5 @@ periodic_orbit_2Dh.o
 t2Dh_tfft_run.o
 neklab_2Dh_analysis.o
 
-# --- public interface
+# --- public interface, always last
 neklab_2Dh.o

@@ -2,7 +2,7 @@
       !! Linear operators of the 2Dh package. Declarations only; the code is in
       !! the submodules.
       !!
-      !!    exptA_2Dh_axisym_linop_real   real,    alpha = 0       nek_dvector, lpert = 1
+      !!    exptA_2Dh_axisym_linop_real   real,    alpha = 0       nek_dvector, lpert >= 1
       !!    exptA_2Dh_axisym_linop        complex, any alpha       nek_zvector, lpert = 2
       !!    exptA_2Dh_planar_linop        complex, betaz /= 0      nek_zvector, lpert = 2
       !!                                  -> exponential_propagator_2Dh.f90
@@ -25,21 +25,27 @@
       !! with lpert = 1, Floquet with lpert = 2) or from one period recorded
       !! here from the converged state (init(bf)).
       !!
-      !! lpert (SIZE) decides: lpert = 1 for the real operator, lpert = 2 for the
-      !! complex ones (setup_nek forces npert = lpert). A real alpha = 0 run and
-      !! a complex run need separate builds; the complex operator at alpha = 0
-      !! is the way to stay in one build.
+      !! lpert (SIZE) decides: lpert = 2 for the complex operators (setup_nek
+      !! forces npert = lpert). The real operator runs with lpert = 1, and also
+      !! in an lpert = 2 build, where slot 2 runs as a decoupled copy (twice
+      !! the cost; the Jacobians of the steady and pulsatile systems do the
+      !! same), so a real and a complex operator can share one build.
       !!
       !! Usage (components first, then init):
       !!
       !!    op%tau = ...; op%alpha = ...; op%baseflow = bf
-      !!    call op%init()
+      !!    call op%init()                   ! or init(cfl_limit=..., recompute_dt=...)
       !!
       !!    floq%alpha = ...
       !!    call floq%attach()               ! orbit files n<base>NNN.fld, or
       !!    call floq%init(bf)               ! records one period from bf
       !!
-      !! Restarts: none. Vectors are used without restart storage (init()).
+      !! Restarts (propagators): when the vectors carry restart storage
+      !! (init(use_rst=.true.)), each matvec runs abs(param(27))-1 extra steps
+      !! after tau, stores them in vec_out, and a matvec on that vector replaces
+      !! its start-up steps by them (as the core exptA_linop). Without storage
+      !! nothing changes. The Floquet operator replays a recorded orbit and has
+      !! no restarts.
          use LightKrylov, only: dp
          use LightKrylov, only: abstract_linop_rdp, abstract_vector_rdp
          use LightKrylov, only: abstract_linop_cdp, abstract_vector_cdp
@@ -62,6 +68,9 @@
             real(dp) :: Ls = 0.0_dp
       !! Not used by the operator (kept for existing case files).
             type(nek_dvector) :: baseflow
+            real(dp), private :: cfl_limit = cfl_limit_2Dh
+            integer, private :: rdt = -1
+      !! recompute_dt of init: -1 not given (origin behaviour), 0 .false., 1 .true.
             logical, private :: is_set = .false.
          contains
             private
@@ -72,8 +81,14 @@
 
          interface
       ! exponential_propagator_2Dh.f90
-            module subroutine init_exptA_2Dh_axisym_real(self)
+            module subroutine init_exptA_2Dh_axisym_real(self, cfl_limit, recompute_dt)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
+               real(dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the time step [0.4].
+               logical, optional, intent(in) :: recompute_dt
+      !! Given: dt recomputed from the CFL target (.true.) or the dt of the .par
+      !! (.false.), in init and in every matvec. Not given: the origin's
+      !! choice per operator and call.
             end subroutine
 
             module subroutine exptA_2Dh_axisym_matvec_real(self, vec_in, vec_out)
@@ -99,6 +114,9 @@
             real(dp) :: Ls = 0.0_dp
       !! Not used by the operator (kept for existing case files).
             type(nek_dvector) :: baseflow
+            real(dp), private :: cfl_limit = cfl_limit_2Dh
+            integer, private :: rdt = -1
+      !! recompute_dt of init: -1 not given (origin behaviour), 0 .false., 1 .true.
             logical, private :: is_set = .false.
             logical, private :: torsion = .false.
       !! Set by init from the solver state.
@@ -110,8 +128,14 @@
          end type exptA_2Dh_axisym_linop
 
          interface
-            module subroutine init_exptA_2Dh_axisym(self)
+            module subroutine init_exptA_2Dh_axisym(self, cfl_limit, recompute_dt)
                class(exptA_2Dh_axisym_linop), intent(inout) :: self
+               real(dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the time step [0.4].
+               logical, optional, intent(in) :: recompute_dt
+      !! Given: dt recomputed from the CFL target (.true.) or the dt of the .par
+      !! (.false.), in init and in every matvec. Not given: the origin's
+      !! choice per operator and call.
             end subroutine
 
             module subroutine exptA_2Dh_axisym_matvec(self, vec_in, vec_out)
@@ -139,6 +163,9 @@
             logical :: if_advW = .false.
       !! Spanwise advection by the base-flow W (opt-in).
             type(nek_dvector) :: baseflow
+            real(dp), private :: cfl_limit = cfl_limit_2Dh
+            integer, private :: rdt = -1
+      !! recompute_dt of init: -1 not given (origin behaviour), 0 .false., 1 .true.
             logical, private :: is_set = .false.
          contains
             private
@@ -148,8 +175,14 @@
          end type exptA_2Dh_planar_linop
 
          interface
-            module subroutine init_exptA_2Dh_planar(self)
+            module subroutine init_exptA_2Dh_planar(self, cfl_limit, recompute_dt)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
+               real(dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the time step [0.4].
+               logical, optional, intent(in) :: recompute_dt
+      !! Given: dt recomputed from the CFL target (.true.) or the dt of the .par
+      !! (.false.), in init and in every matvec. Not given: the origin's
+      !! choice per operator and call.
             end subroutine
 
             module subroutine exptA_2Dh_planar_matvec(self, vec_in, vec_out)
@@ -176,6 +209,9 @@
       !! Period of the recorded orbit (set by init).
             class(nek_trajectory), allocatable :: orbit
       !! The recorded orbit (set by init). Read-only for callers.
+            real(dp), private :: cfl_limit = 0.4_dp
+      !! CFL target of the recording pass (init); the replay forces the
+      !! recorded time steps.
             logical, private :: is_set = .false.
          contains
             private
@@ -187,12 +223,22 @@
 
          interface
       ! floquet_operator_2Dh.f90
-            module subroutine init_floquet_2Dh_axisym(self, bf, tol)
+            module subroutine init_floquet_2Dh_axisym(self, bf, tol, cfl_limit, baseflow_mode,
+     &                                                fourier_kmax, fourier_tol, mem_budget_mb)
                class(floquet_2Dh_axisym_linop), intent(inout) :: self
                type(nek_dvector), intent(in) :: bf
       !! A point on the orbit (t = 0): the converged orbit of the Newton solve.
                real(dp), optional, intent(in) :: tol
       !! Nek tolerances of the recording pass. Default: param(22).
+               real(dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the recording pass [0.4].
+               integer, optional, intent(in) :: baseflow_mode
+      !! Storage of the orbit: BF_SNAPSHOT [default] or BF_FOURIER.
+               integer, optional, intent(in) :: fourier_kmax
+               real(dp), optional, intent(in) :: fourier_tol
+      !! BF_FOURIER: harmonics accumulated, relative truncation error.
+               real(dp), optional, intent(in) :: mem_budget_mb
+      !! Memory per rank for the stored orbit [core default].
             end subroutine
 
             module subroutine attach_floquet_2Dh_axisym(self, prefix, base)

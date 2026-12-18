@@ -65,6 +65,7 @@
      &                                 nek_jacobian_upo_2Dh
          use t2Dh_newton_io, only: t2Dh_nwt_record, nwt_open, nwt_close
          use t2Dh_orbit, only: t2Dh_orbit_write
+         use neklab_2Dh_stepper, only: nek_advance_2Dh_axisym_nl
 
          implicit none
          include "SIZE"
@@ -1124,7 +1125,7 @@
             do while (lastep == 0)
                istep = istep + 1
                call neklab_timer_start(t_axisym_nl_step)
-               call nek_advance()
+               call nek_advance_2Dh_axisym_nl()   ! the stepper of the residual (torsion included)
                call neklab_timer_stop(t_axisym_nl_step)
             end do
             call nek2vec(bf, vx, vy, vz, pr, t)

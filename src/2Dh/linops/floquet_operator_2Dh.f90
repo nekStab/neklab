@@ -5,7 +5,8 @@
       !! (t2Dh_orbit; Newton with lpert = 1, Floquet in a fresh job with
       !! lpert = 2, as in the origin). init(bf) instead integrates one period of
       !! the nonlinear 2Dh flow from bf and records it (core trajectory,
-      !! snapshot storage, w as scalar 1). matvec
+      !! snapshots by default or a Fourier series with baseflow_mode =
+      !! BF_FOURIER, w as scalar 1). matvec
       !! replays the orbit forward, rmatvec backward: install(n) puts the base
       !! flow and the recorded time step of replay step n in place, so the
       !! operator is that of the discrete map, and the adjoint step n undoes
@@ -18,7 +19,10 @@
          use neklab_utils, only: nek2vec, vec2nek
          use neklab_2Dh_utils, only: nek2vec, vec2nek
          use neklab_nek_setup, only: setup_nonlinear_solver, setup_linear_solver
-         use neklab_trajectory, only: run_period, nek_snapshot_trajectory
+         use neklab_logging, only: set_option, SRC_DEFAULT, SRC_PAR
+         use neklab_trajectory, only: run_period, nek_snapshot_trajectory, nek_fourier_trajectory,
+     &                                BF_SNAPSHOT, BF_FOURIER, bf_mem_budget_mb_default,
+     &                                bf_fourier_kmax_default, bf_fourier_tol_default
          use neklab_2Dh_axisym, only: init_2Dh_axisym
          use neklab_2Dh_stepper, only: nek_advance_2Dh_axisym, nek_advance_2Dh_axisym_nl
          use neklab_t2Dh, only: t2Dh
@@ -29,8 +33,8 @@
          character(len=*), parameter :: this_module = 'floquet_operator_2Dh'
 
          real(dp), parameter :: cfl_floquet = 0.4_dp
-      !! Target CFL of the recording pass; the replay forces the recorded dt.
-      !! Same value as the nonlinear pass of the pulsatile system (cfl_upo).
+      !! Default CFL target of the recording pass; the replay forces the
+      !! recorded dt. Same value as the nonlinear pass of the pulsatile system.
          integer, parameter :: n_land = 2
          real(dp), parameter :: land_factor = 2.5_dp
       !! Landing on T as in the pulsatile system.
@@ -45,7 +49,8 @@
             character(len=*), parameter :: this_procedure = 'init_floquet_2Dh_axisym'
             character(len=256) :: msg
             type(nek_dvector), allocatable :: xT
-            real(dp) :: period, tol_, rnorm
+            real(dp) :: period, tol_, rnorm, mem, ftol
+            integer :: mode, kmax
             call init_2Dh_axisym(.true.) ! no-op if already done
             period = t2Dh%get_period()
             if (period <= 0.0_dp) then
@@ -53,32 +58,51 @@
      &            'non-zero Womersley number) before the Floquet operator.',
      &            this_module, this_procedure)
             end if
-            tol_ = param(22)
-            if (present(tol)) tol_ = tol
-      ! Storage: velocity and w (scalar 1). An orbit attached from files is
-      ! replaced by a fresh recording.
+      ! Settings of the recording pass (logged).
+            associate (m => this_module, p => this_procedure)
+               tol_ = 0.0_dp
+               call set_option('tolerance', tol_, param(22), SRC_PAR, m, p, tol)
+               self%cfl_limit = 0.0_dp
+               call set_option('CFL limit', self%cfl_limit, cfl_floquet, SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+               mode = BF_SNAPSHOT
+               call set_option('baseflow mode', mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)
+               if (mode /= BF_SNAPSHOT .and. mode /= BF_FOURIER) then
+                  write (msg, '(A,I0,A)') 'Unknown baseflow_mode ', mode, ' (BF_SNAPSHOT or BF_FOURIER).'
+                  call nek_stop_error(msg, m, p)
+               end if
+               mem = 0.0_dp
+               call set_option('bf memory budget [MB]', mem, bf_mem_budget_mb_default, SRC_DEFAULT, m, p, mem_budget_mb)
+               if (mode == BF_FOURIER) then
+                  kmax = 0
+                  call set_option('fourier_kmax', kmax, bf_fourier_kmax_default, SRC_DEFAULT, m, p, fourier_kmax)
+                  ftol = 0.0_dp
+                  call set_option('fourier_tol', ftol, bf_fourier_tol_default, SRC_DEFAULT, m, p, fourier_tol)
+               end if
+            end associate
+      ! Storage: velocity and w (scalar 1), rebuilt at every init (an orbit
+      ! attached from files is replaced by a fresh recording).
             if (allocated(self%orbit)) then
-               select type (orbit => self%orbit)
-               type is (nek_snapshot_trajectory)
-               class default
-                  call self%orbit%clear()
-                  deallocate (self%orbit)
-               end select
+               call self%orbit%clear()
+               deallocate (self%orbit)
             end if
-            if (.not. allocated(self%orbit)) then
+            if (mode == BF_FOURIER) then
+               allocate (nek_fourier_trajectory :: self%orbit)
+            else
                allocate (nek_snapshot_trajectory :: self%orbit)
-               select type (orbit => self%orbit)
-               type is (nek_snapshot_trajectory)
-                  call orbit%init(scalars=[1])
-               end select
-               self%orbit%label = 'floquet_2Dh'
             end if
+            select type (orbit => self%orbit)
+            type is (nek_snapshot_trajectory)
+               call orbit%init(scalars=[1], mem_budget_mb=mem)
+            type is (nek_fourier_trajectory)
+               call orbit%init(kmax=kmax, tol=ftol, scalars=[1], mem_budget_mb=mem)
+            end select
+            self%orbit%label = 'floquet_2Dh'
       ! One recorded period of the nonlinear flow from bf.
             call vec2nek(vx, vy, vz, pr, t, bf)
             call setup_nonlinear_solver(variable_dt       = .true.,
      &                                  endtime           = period,
      &                                  solve_temperature = .true.,
-     &                                  cfl_limit         = cfl_floquet,
+     &                                  cfl_limit         = self%cfl_limit,
      &                                  vtol              = tol_,
      &                                  ptol              = tol_)
             call self%orbit%begin(period)
@@ -105,8 +129,8 @@
             call nek_log_message(msg, this_module, this_procedure)
             call nek_log_message('', this_module, this_procedure)
             if (rnorm > 1.0e-04_dp) then
-               call nek_log_warning('bf is not periodic to 1e-4: is it the converged orbit?',
-     &            this_module, this_procedure)
+               msg = 'bf is not periodic to 1e-4: is it the converged orbit?'
+               call nek_log_warning(msg, this_module, this_procedure)
             end if
             self%is_set = .true.
          end procedure init_floquet_2Dh_axisym
@@ -139,8 +163,7 @@
                end if
             end if
             call nek_log_message('', this_module, this_procedure)
-            call nek_log_message('Floquet operator (2Dh axisym), orbit from files:',
-     &         this_module, this_procedure)
+            call nek_log_message('Floquet operator (2Dh axisym), orbit from files:', this_module, this_procedure)
             write (msg, '(3X,A,E16.8)') 'alpha  = ', self%alpha
             call nek_log_message(msg, this_module, this_procedure)
             write (msg, '(3X,A,E16.8)') 'T      = ', self%tau
@@ -186,7 +209,7 @@
      &                                     solve_temperature = .true.,
      &                                     variable_dt       = .true.,
      &                                     endtime           = self%tau,
-     &                                     cfl_limit         = cfl_floquet)
+     &                                     cfl_limit         = self%cfl_limit)
       ! Set the initial condition of the linearised solver (Re, Im slots).
                   call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
       ! Replay: state and recorded dt of each step (reversed for the adjoint).
