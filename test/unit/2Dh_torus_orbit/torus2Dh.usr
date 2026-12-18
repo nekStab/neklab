@@ -1,0 +1,360 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- torus, pulsatile 2Dh orbit: system and Floquet operator
+c
+c     On the (old) periodic orbit BF.fld, with the forcing of the example:
+c       nek_system_upo_2Dh.linearization        Taylor test (F(X), J dx first)
+c       nek_system_upo_2Dh%jacobian.axioms      linearity and adjoint (backward
+c                                               replay of the orbit)
+c       floquet_2Dh_axisym_linop.axioms         linearity and adjoint, on an
+c                                               orbit recorded with init(bf)
+c       floquet_2Dh.sidecar_read_back           forcing and period of the
+c                                               orbit files read back
+c       floquet_2Dh.recorded_vs_files           the same matvec on the recorded
+c                                               orbit and on its files (attach)
+c     Fourier storage of the orbit (baseflow_mode = BF_FOURIER):
+c       upo_2Dh_jacobian.fourier_vs_snapshot    J dx, Fourier vs snapshot orbit
+c       upo_2Dh_jacobian[fourier].axioms
+c       floquet_2Dh.fourier_vs_snapshot         M dx, Fourier vs snapshot orbit
+c
+c     Settings: the initialised variables at the top of userchk (geometry:
+c     usrdat2). The test harness (suites/unit/torus2Dh.py) edits them in its
+c     scratch copy. SIZE: lpert = 2 (complex Floquet operator; the alpha = 0
+c     Jacobian runs slot 2 as a decoupled copy).
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff =0.0d0
+      utrans=0.0d0
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,ieg)
+      use neklab
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      ffx = 0.0d0
+      ffy = 0.0d0
+      ffz = 0.0d0
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,ieg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,ieg
+      qvol = 0.0d0
+      call neklab_source(qvol, ix, iy, iz, ieg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_2Dh
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: start_fld = 'BF.fld'   ! a state on (or near) the orbit
+      real(dp) :: Wo               = 40.0_dp
+      real(dp) :: dp0ds            =  0.0796198913_dp
+      real(dp) :: dp1dsr           =  0.0069477258_dp
+      real(dp) :: dp1dsi           = -0.1577060836_dp
+      real(dp) :: alpha_f          = 7.0_dp     ! wavenumber of the Floquet operator
+      character(len=16) :: orbit_base = 'utest'  ! stem of the orbit files written here
+      logical  :: test_zero_map    = .true.     ! test zero invariant map
+      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
+      logical  :: verb             = .true.     ! verbose output
+      integer  :: ntrials_lin      = 1          ! operator axioms (one period each)
+      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms
+      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms
+      real(dp) :: orbit_tol        = 1.0e-5_dp  ! recorded vs files (single-precision files: ~1e-7)
+      integer  :: fourier_kmax     = 32         ! Fourier storage: harmonics
+      real(dp) :: fourier_tol      = 1.0e-10_dp ! Fourier storage: truncation (energy)
+      real(dp) :: fourier_jac_tol  = 1.0e-4_dp  ! Fourier vs snapshot matvecs
+      real(dp) :: eps0             = 1.0e-2_dp  ! initial perturbation for Taylor test
+      real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol in the Taylor test
+      real(dp) :: taylor_min_order = 1.8_dp
+c     -------------------------------------------------------------------
+
+      type(nek_dvector), allocatable :: x0, dx, res, js, jf
+      type(nek_zvector), allocatable :: zvec, zx, y1, y2
+      type(nek_system_upo_2Dh), allocatable :: sys, sys_f
+      type(floquet_2Dh_axisym_linop), allocatable :: FLNS, FLNS_files, FLNS_f
+      real(dp), allocatable :: orders(:)
+      real(dp) :: dpds(3), dpds_read(3), maxerr(4), rel, period_read, ynorm
+      integer  :: nsteps_read, nchunk_read, ierr, nf_read
+      logical  :: ok
+      character(len=128) :: this_test, msg
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (torus_orbit)')
+      call log_setting('start_fld', start_fld)
+      call log_setting('Wo', Wo)
+      call log_setting('dp0ds', dp0ds)
+      call log_setting('dp1dsr', dp1dsr)
+      call log_setting('dp1dsi', dp1dsi)
+      call log_setting('alpha_f', alpha_f)
+      call log_setting('orbit_base', orbit_base)
+      call log_setting('test_zero_map', test_zero_map)
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('verb', verb)
+      call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('lin_tol', lin_tol)
+      call log_setting('adj_tol', adj_tol)
+      call log_setting('orbit_tol', orbit_tol)
+      call log_setting('fourier_kmax', fourier_kmax)
+      call log_setting('fourier_tol', fourier_tol)
+      call log_setting('fourier_jac_tol', fourier_jac_tol)
+      call log_setting('eps0', eps0)
+      call log_setting('taylor_tol', taylor_tol)
+      call log_setting('taylor_min_order', taylor_min_order)
+
+      allocate(x0, dx, res, js, jf, zvec, zx, y1, y2)
+      call x0%init(); call dx%init(); call res%init()
+      call js%init(); call jf%init()
+      call zvec%init(); call zx%init(); call y1%init(); call y2%init()
+
+      ! ---- start state and forcing (period = forcing period)
+      call load_dvec(trim(start_fld), x0)
+      dpds = [dp0ds, dp1dsr, dp1dsi]
+      call t2Dh%init_flow(dpds, womersley=Wo)
+      call report('orbit.period', t2Dh%get_period())
+
+      ! ---- pulsatile system, snapshot storage (default settings)
+      sys = nek_system_upo_2Dh()
+      sys%jacobian = nek_jacobian_upo_2Dh()
+      call sys%init()
+
+      this_test = 'nek_system_upo_2Dh.linearization'
+      call dx%rand(ifnorm=.true.)
+      call taylor_orders(sys, x0, dx, 6, eps0, sqrt(0.1_dp), taylor_tol,
+     &                   orders)
+      call check_taylor(this_test, orders, taylor_min_order)
+
+      this_test = 'nek_system_upo_2Dh%jacobian.axioms'
+      call sys%response(x0, res, taylor_tol)       ! record the orbit of x0
+      sys%jacobian%X = x0
+      ok = verify_linop_axioms(sys%jacobian, x0,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      ! ---- the same system with the Fourier storage
+      sys_f = nek_system_upo_2Dh()
+      sys_f%jacobian = nek_jacobian_upo_2Dh()
+      call sys_f%init(baseflow_mode = BF_FOURIER,
+     &                fourier_kmax  = fourier_kmax,
+     &                fourier_tol   = fourier_tol)
+      call sys_f%response(x0, res, taylor_tol)     ! record the series of x0
+      sys_f%jacobian%X = x0
+      select type (jac => sys_f%jacobian)
+      type is (nek_jacobian_upo_2Dh)
+         select type (orbit => jac%orbit)
+         type is (nek_fourier_trajectory)
+            call report('upo_2Dh_fourier.nk', real(orbit%nk, dp))
+            call report('upo_2Dh_fourier.err_est', orbit%err_est)
+         end select
+      end select
+
+      call dx%rand(ifnorm=.true.)
+      call sys_f%jacobian%matvec(dx, jf)
+      call sys%response(x0, res, taylor_tol)       ! snapshot orbit of x0 again
+      sys%jacobian%X = x0
+      call sys%jacobian%matvec(dx, js)
+      ynorm = js%norm()
+      call jf%sub(js)
+      rel = jf%norm()/ynorm
+      call report('upo_2Dh_jacobian.fourier_vs_snapshot_err', rel)
+      write(msg, '(A,ES9.2,A,ES9.2)') 'rel. difference ', rel, ' > ', fourier_jac_tol
+      this_test = 'upo_2Dh_jacobian.fourier_vs_snapshot'
+      call check(this_test, rel <= fourier_jac_tol, tol=fourier_jac_tol, info=msg)
+
+      this_test = 'upo_2Dh_jacobian[fourier].axioms'
+      ok = verify_linop_axioms(sys_f%jacobian, x0,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      ! ---- Floquet operator on an orbit recorded from x0
+      allocate(FLNS)
+      FLNS%alpha = alpha_f
+      call FLNS%init(x0)
+      call report('floquet.tau', FLNS%tau)
+      call report('floquet.nsteps', real(FLNS%orbit%nsteps(), dp))
+
+      this_test = 'floquet_2Dh_axisym_linop.axioms'
+      call zvec%zero()
+      ok = verify_linop_axioms(FLNS, zvec,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      ! ---- the same orbit through its files
+      call t2Dh_orbit_write(FLNS%orbit, 'n', trim(orbit_base), dpds, 3,
+     &                      t2Dh%get_omega())
+
+      call t2Dh_read_sidecar('n', trim(orbit_base), nsteps_read, nchunk_read,
+     &                       period_read, ierr, dpds=dpds_read, nf=nf_read)
+      rel = maxval(abs(dpds_read - dpds))
+      write(msg, '(A,I0,A,I0,A,I0,A,ES9.2,A,ES9.2)') 'ierr ', ierr,
+     &     ', nf ', nf_read, ', nsteps ', nsteps_read,
+     &     ', |dpds diff| ', rel, ', |T diff| ', abs(period_read - FLNS%tau)
+      this_test = 'floquet_2Dh.sidecar_read_back'
+      call check(this_test, ierr == 0 .and. nf_read == 3
+     &           .and. nsteps_read == FLNS%orbit%nsteps()
+     &           .and. rel <= 1.0e-12_dp
+     &           .and. abs(period_read - FLNS%tau) <= 1.0e-12_dp*FLNS%tau,
+     &           info=msg)
+
+      allocate(FLNS_files)
+      FLNS_files%alpha = alpha_f
+      call FLNS_files%attach('n', trim(orbit_base))
+
+      call zx%rand(ifnorm=.true.)
+      call FLNS%matvec(zx, y1)
+      call FLNS_files%matvec(zx, y2)
+      ynorm = y1%norm()
+      call y2%sub(y1)
+      rel = y2%norm()/ynorm
+      call report('floquet_2Dh.recorded_vs_files_err', rel)
+      write(msg, '(A,ES9.2,A,ES9.2)') 'rel. difference ', rel, ' > ', orbit_tol
+      this_test = 'floquet_2Dh.recorded_vs_files'
+      call check(this_test, rel <= orbit_tol, tol=orbit_tol, info=msg)
+
+      ! ---- Floquet operator on a Fourier-stored orbit
+      allocate(FLNS_f)
+      FLNS_f%alpha = alpha_f
+      call FLNS_f%init(x0, baseflow_mode = BF_FOURIER,
+     &                 fourier_kmax  = fourier_kmax,
+     &                 fourier_tol   = fourier_tol)
+      call FLNS_f%matvec(zx, y2)
+      call y2%sub(y1)
+      rel = y2%norm()/ynorm
+      call report('floquet_2Dh.fourier_vs_snapshot_err', rel)
+      write(msg, '(A,ES9.2,A,ES9.2)') 'rel. difference ', rel, ' > ', fourier_jac_tol
+      this_test = 'floquet_2Dh.fourier_vs_snapshot'
+      call check(this_test, rel <= fourier_jac_tol, tol=fourier_jac_tol, info=msg)
+
+      call x0%free(); call dx%free(); call res%free()
+      call js%free(); call jf%free()
+      call zvec%free(); call zx%free(); call y1%free(); call y2%free()
+      deallocate(x0, dx, res, js, jf, zvec, zx, y1, y2)
+
+      call tests_completed()
+      end
+c----------------------------------------------------------------------------------
+      subroutine userbc(i,j,k,iside,eg)
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,iside,eg
+      if (JP.eq.0) then ! velocity
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         else           ! perturbation
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         endif
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(i,j,k,eg)
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer i,j,k,eg
+        if (JP.eq.0) then ! velocity
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=1.0d0
+         else             ! perturbation
+            ux = 0.0d0
+            uy = 0.0d0
+            uz = 0.0d0
+            temp=0.0d0
+         endif
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      integer :: e, ifc
+      call setbc(1,1,'W  ')
+      call setbc(1,2,'t  ')
+      call setbc(2,1,'SYM')
+      call setbc(2,2,'SYM')
+      do e = 1, nelv
+         do ifc = 1, 4
+            if (cbc(ifc,e,1) == 'W  ' .and. ccurve(ifc,e) == 'm') then
+               ccurve(ifc,e) = 'C'
+               curve(1,ifc,e) = 1.0d0
+               curve(2,ifc,e) = 0.0d0
+               curve(3,ifc,e) = 0.0d0
+            end if
+         end do
+      end do
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use stdlib_logger, only: debug_level, information_level
+      use LightKrylov_Logger
+      use neklab
+      use neklab_2Dh
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      ! geometry parameters (the only place they are set)
+      real(dp) :: delta       = 0.3_dp
+      real(dp) :: radius      = 1.0_dp
+      real(dp) :: R
+      integer :: ntot
+      ! Setup logger
+      call logger_setup(nio=0, log_level=information_level, log_stdout=.false., log_timestamp=.true.)
+
+      ntot = lx1*ly1*lz1*nelv
+      R = 1.0_dp/delta - 2.0_dp*radius
+      call cadd(ym1, R, ntot)
+
+      param(59) = 1.0_dp
+      call geom_reset(1) ! rebuild jacm1, bm1, ... on the shifted mesh
+      call t2Dh%init_geom(radius, delta, verbose=.true.)
+      call enable_axisym_curvature_terms()
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end
+c-----------------------------------------------------------------------

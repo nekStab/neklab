@@ -1,0 +1,46 @@
+#
+# nek parameter file
+#
+[GENERAL] 
+stopAt = endTime
+endTime = 1.0
+
+dt = 0
+timeStepper = bdf3
+variableDt = no
+targetCFL = 0.45
+
+writeControl = runTime
+writeInterval = 5.
+writeDoublePrecision = yes
+dealiasing = yes
+
+[PROBLEMTYPE]
+equation = incompNS
+axiSymmetry = yes
+swirl = yes
+
+[MESH]
+writeToFieldFile = yes
+
+[PRESSURE]
+preconditioner = semg_xxt
+residualTol = 1.0E-08
+residualProj = yes
+writeToFieldFile = yes
+
+[VELOCITY]
+residualTol = 1.0E-10
+residualProj = yes
+density = 1.0
+viscosity = -1500.0
+advection = yes
+writeToFieldFile = yes
+
+[TEMPERATURE]
+solver = helm
+residualtol = 1.0E-8
+residualproj = yes
+writetofieldfile = yes
+conductivity = -1500.0
+rhocp = 1.0

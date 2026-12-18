@@ -1,0 +1,32 @@
+[GENERAL]
+stopAt = endTime
+endTime = 1.0
+
+variableDt = yes
+timeStepper = bdf3
+targetCFL = 0.5
+
+writeControl = runTime
+writeInterval = 50.
+
+[PROBLEMTYPE]
+equation = incompLinNS
+numberOfPerturbations = 2
+solveBaseflow = no
+variableProperties = no
+
+[PRESSURE]
+preconditioner = semg_xxt
+residualTol = 1.0E-10
+residualProj = no
+
+[VELOCITY]
+residualTol = 1.0E-10
+residualProj = no
+density = 1.0
+viscosity = -650.0
+
+[TEMPERATURE]
+conductivity = -650.0
+rhocp = 1.0
+writetofieldfile = yes

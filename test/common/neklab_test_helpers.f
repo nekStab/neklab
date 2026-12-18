@@ -17,9 +17,21 @@ c
 c     Besides the check/report helpers, it logs what a run used, so every
 c     log (lightkrylov.log and the Nek logfile) records its own setup:
 c        log_section('title'), log_setting(name, value)  -- one per setting
+c
+c     Helpers for analyses (2Dh tests and others):
+c        taylor_orders(sys, X, dx, ...)  Taylor test in a fixed order of
+c                          evaluation: F(X), J(X) dx, then F(X + eps dx).
+c                          For systems whose Jacobian replays the trajectory
+c                          of the last residual evaluation.
+c        load_dvec(file, vec)            field file -> nek_dvector
+c        zmode_amp_error(mode, fre, fim) |mode| - |reference| (pointwise
+c                          modulus, phase-free) of a complex mode, in norm
+c        report_eigs(pfx, lambda, res)   <pfx>_lambda_<i>_re/_im and
+c                          <pfx>_mode_<i>_residual for every eigenvalue
 c-----------------------------------------------------------------------
       module neklab_test_helpers
       use LightKrylov, only: dp
+      use LightKrylov, only: abstract_vector_rdp, abstract_system_rdp
       use neklab
       implicit none
       private
@@ -27,6 +39,7 @@ c-----------------------------------------------------------------------
       public :: check, report, check_linop, check_taylor
       public :: tests_completed
       public :: log_section, log_setting
+      public :: taylor_orders, load_dvec, zmode_amp_error, report_eigs
 
       interface log_setting
          module procedure log_setting_r, log_setting_i
@@ -145,6 +158,117 @@ c     end marker the harness waits for, then stop Nek
       call nek_log_message('############################', procedure='main')
       call nek_end()
       end subroutine tests_completed
+
+c=======================================================================
+c     HELPERS FOR ANALYSES
+c=======================================================================
+
+      subroutine taylor_orders(sys, X, dx, nsteps, eps0, stepratio, atol,
+     &                         orders)
+c     Taylor test of a system:  e(eps) = |F(X + eps dx) - F(X) - eps J(X) dx|
+c     for eps = eps0, eps0*stepratio, ...; orders(k) = observed order between
+c     steps k and k+1 (-> 2). F(X) and J(X) dx are evaluated first, so a
+c     Jacobian that replays the trajectory of the last residual evaluation
+c     (the 2Dh periodic orbit) sees the trajectory of X. On return
+c     sys%jacobian%X = X, but the last residual evaluated is F(X + eps dx):
+c     evaluate F(X) again before using the Jacobian.
+      class(abstract_system_rdp), intent(inout) :: sys
+      class(abstract_vector_rdp), intent(in) :: X, dx
+      integer, intent(in) :: nsteps
+      real(dp), intent(in) :: eps0, stepratio, atol
+      real(dp), allocatable, intent(out) :: orders(:)
+      ! internal
+      class(abstract_vector_rdp), allocatable :: F0, Jdx, Xp, Fp
+      real(dp), allocatable :: errs(:)
+      real(dp) :: eps
+      integer :: k
+      character(len=128) :: msg
+      allocate(F0, source=X); allocate(Jdx, source=X)
+      allocate(Xp, source=X); allocate(Fp, source=X)
+      allocate(errs(nsteps), orders(max(nsteps-1, 0)))
+      call sys%response(X, F0, atol)
+      if (allocated(sys%jacobian%X)) deallocate(sys%jacobian%X)
+      allocate(sys%jacobian%X, source=X)
+      call sys%jacobian%matvec(dx, Jdx)
+      eps = eps0
+      do k = 1, nsteps
+         call Xp%axpby(1.0_dp, X, 0.0_dp)          ! Xp = X
+         call Xp%axpby(eps, dx, 1.0_dp)            ! Xp = X + eps dx
+         call sys%response(Xp, Fp, atol)
+         call Fp%axpby(-1.0_dp, F0, 1.0_dp)        ! F(X + eps dx) - F(X)
+         call Fp%axpby(-eps, Jdx, 1.0_dp)          !   - eps J dx
+         errs(k) = Fp%norm()
+         write(msg, '(A,I0,A,ES12.4,A,ES12.4)') 'taylor step ', k,
+     &        ': eps = ', eps, '  error = ', errs(k)
+         call nek_log_message(msg, procedure='taylor_orders')
+         eps = eps*stepratio
+      end do
+      do k = 1, nsteps - 1
+         orders(k) = log(errs(k)/max(errs(k+1), tiny(1.0_dp)))
+     &             / log(1.0_dp/stepratio)
+      end do
+      end subroutine taylor_orders
+
+c-----------------------------------------------------------------------
+      subroutine load_dvec(fname, vec)
+c     read a field file into vec (load_fld syntax: 'BF.fld' or 'BF.fld U P T')
+      character(len=*), intent(in) :: fname
+      type(nek_dvector), intent(inout) :: vec
+      include 'SIZE'
+      include 'TOTAL'
+      call load_fld(fname)
+      call nek2vec(vec, vx, vy, vz, pr, t)
+      end subroutine load_dvec
+
+c-----------------------------------------------------------------------
+      real(dp) function zmode_amp_error(mode, fre, fim) result(err)
+c     | |mode| - |ref| | in the norm of nek_dvector, where |.| is the
+c     pointwise modulus sqrt(re**2 + im**2) of each component (velocity and
+c     scalars; pressure left out). The modulus does not depend on the phase
+c     of the mode; both are expected unit-norm (as eigs returns them).
+c     ref = files fre (real part) and fim (imaginary part).
+      type(nek_zvector), intent(in) :: mode
+      character(len=*), intent(in) :: fre, fim
+      ! internal
+      type(nek_dvector), allocatable :: ar, ai, amp, amp_ref
+      allocate(ar, ai, amp, amp_ref)
+      call ar%init(); call ai%init(); call amp%init(); call amp_ref%init()
+      call load_dvec(fre, ar)
+      call load_dvec(fim, ai)
+      call modulus(ar, ai, amp_ref)
+      call modulus(mode%re, mode%im, amp)
+      call amp%axpby(-1.0_dp, amp_ref, 1.0_dp)
+      err = amp%norm()
+      call ar%free(); call ai%free(); call amp%free(); call amp_ref%free()
+      contains
+         subroutine modulus(re, im, m)
+         type(nek_dvector), intent(in) :: re, im
+         type(nek_dvector), intent(inout) :: m
+         m%vx = sqrt(re%vx**2 + im%vx**2)
+         m%vy = sqrt(re%vy**2 + im%vy**2)
+         m%vz = sqrt(re%vz**2 + im%vz**2)
+         m%theta = sqrt(re%theta**2 + im%theta**2)
+         m%pr = 0.0_dp
+         end subroutine modulus
+      end function zmode_amp_error
+
+c-----------------------------------------------------------------------
+      subroutine report_eigs(pfx, lambda, res)
+c     one report per eigenvalue (real and imaginary part) and residual
+      character(len=*), intent(in) :: pfx
+      complex(dp), intent(in) :: lambda(:)
+      real(dp), intent(in) :: res(:)
+      character(len=128) :: key
+      integer :: i
+      do i = 1, size(lambda)
+         write(key, '(2A,I0,A)') pfx, '_lambda_', i, '_re'
+         call report(key, real(lambda(i), dp))
+         write(key, '(2A,I0,A)') pfx, '_lambda_', i, '_im'
+         call report(key, aimag(lambda(i)))
+         write(key, '(2A,I0,A)') pfx, '_mode_', i, '_residual'
+         call report(key, res(i))
+      end do
+      end subroutine report_eigs
 
 c=======================================================================
 c     LOGGING OF THE SETUP
