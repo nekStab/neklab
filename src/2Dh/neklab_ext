@@ -29,15 +29,14 @@ neklab_2Dh_linops.o
 exponential_propagator_2Dh.o
 # floquet_operator_2Dh.o   # phase 4
 
-# --- systems/: parent, then submodules                                  phase 3-4
-# neklab_2Dh_systems.o
-# fixed_point_2Dh_axisym.o
-# fixed_point_torus_2Dh.o
+# --- systems/: parent, then submodules
+neklab_2Dh_systems.o
+fixed_point_2Dh_axisym.o
 # periodic_orbit_torus_2Dh.o   # phase 4
 
 # --- drivers and post-processing
 # t2Dh_tfft_run.o   # phase 4
-# neklab_analysis_torus_2Dh.o   # phase 3
+neklab_2Dh_analysis.o
 
-# --- public interface, always last
+# --- public interface
 neklab_2Dh.o
