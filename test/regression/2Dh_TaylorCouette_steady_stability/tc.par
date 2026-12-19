@@ -1,0 +1,35 @@
+#
+# Taylor-Couette flow, axisymmetric + swirl (Nek5000)
+#
+[GENERAL]
+stopAt = endTime
+endTime = 1.0
+
+dt = 2.5e-3
+timeStepper = bdf3
+variableDt = yes
+targetCFL = 0.5
+
+writeControl = runTime
+writeInterval = 10.0
+writeDoublePrecision = yes
+
+[PROBLEMTYPE]
+equation = incompNS
+axiSymmetry = yes
+swirl = yes
+
+[PRESSURE]
+residualTol = 1e-8
+residualProj = yes
+
+[VELOCITY]
+residualTol = 1e-10
+residualProj = yes
+density = 1.0
+viscosity = -210
+
+[TEMPERATURE]
+residualTol = 1e-10
+rhoCp = 1.0
+conductivity = -210

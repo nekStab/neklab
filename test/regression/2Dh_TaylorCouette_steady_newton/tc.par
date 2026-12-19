@@ -1,0 +1,43 @@
+#
+# Taylor-Couette flow, axisymmetric + swirl (Nek5000)
+#
+# Non-dimensionalisation: length d = r_o - r_i, velocity Omega_i * r_i
+#   -> Re = Omega_i r_i d / nu,  inner wall u_theta = 1
+# eta = 0.5: Re_c ~ 68.2 (outer cylinder at rest), axial wavenumber k_c ~ 3.16
+#
+# STABLE case: Re = 50 < Re_c. Fluid starts at rest, inner cylinder spins up
+# (tramp in usrdat); the profile A r + B/r develops by viscous diffusion.
+# Slowest transient decays like exp(-~10 t/Re) -> endTime ~ 3 Re is plenty.
+#
+[GENERAL]
+stopAt = endTime
+endTime = 1000.0
+
+dt = 1.0e-2
+timeStepper = bdf3
+variableDt = yes
+targetCFL = 0.5
+
+writeControl = runTime
+writeInterval = 10000.0
+
+
+[PROBLEMTYPE]
+equation = incompNS
+axiSymmetry = yes
+swirl = yes
+
+[PRESSURE]
+residualTol = 1e-8
+residualProj = yes
+
+[VELOCITY]
+residualTol = 1e-10
+residualProj = yes
+density = 1.0
+viscosity = -250
+
+[TEMPERATURE]
+residualTol = 1e-10
+rhoCp = 1.0
+conductivity = -250

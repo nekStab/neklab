@@ -1,0 +1,252 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- Taylor-Couette flow, 2D axisymmetric with swirl (2Dh),
+c     steady circular Couette flow (nek_system_2Dh_axisym, alpha = 0)
+c
+c     full: DNS from rest, n_dns evaluations of the 2Dh map (each one
+c           endTime of the .par), no Newton
+c     fast: Newton (newton_fixed_point_iteration) from BF.fld (the
+c           reference) + noise
+c
+c     Coordinates (Nek axisymmetric convention):
+c        x = axial (z),  y = radial (r) > 0
+c        vx = u_z, vy = u_r, temp (T field) = u_theta     [swirl = yes]
+c     The curvature terms (+u_theta^2/r, -u_r u_theta/r) come from the 2Dh
+c     package: enable_axisym_curvature_terms (nonlinear map) and the 2Dh
+c     linear stepper (Jacobian).
+c
+c     Non-dimensionalisation: d = r_o - r_i, U = Omega_i r_i, Re = U d/nu
+c
+c     Reports the norm of the base flow, its error against the analytical
+c     Couette profile, the last DNS increment (full), the number of
+c     residual evaluations (fast), and bf_error against ref_BF.fld when it
+c     exists. Checks: the flow is the analytical Couette flow (both), the
+c     Newton start is not already a fixed point (fast).
+c     The final base flow is BFTtc0.f00001.
+c
+c     SIZE: lpert = 1, PN-PN-2.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,eg
+      ffx = 0.0_dp
+      ffy = 0.0_dp
+      ffz = 0.0_dp
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)   ! + u_theta^2/r
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer :: ix,iy,iz,eg
+      qvol = 0.0_dp
+      call neklab_source(qvol, ix, iy, iz, eg, jp)             ! - u_r u_theta/r
+      end
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_2Dh
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+      real ri,ro,omi,omo
+      common /tcpar/ ri,ro,omi,omo
+
+c     ---- Settings -----------------------------------------------------
+      logical  :: if_load_BF   = .true.      ! full: .false. (from rest, useric)
+      real(dp) :: noise_level  = 1.0e-3_dp   ! relative to |BF|; full: 0
+      integer  :: n_warmup     = 0           ! full: 60
+      real(dp) :: newton_tol   = 1.0e-10_dp
+      integer  :: tol_mode     = 1
+      real(dp) :: couette_tol  = 1.0e-6_dp   ! check: |u - u_couette|/|u_couette|
+c     -------------------------------------------------------------------
+
+      ! System for which we seek a fixed point
+      type(nek_system_2Dh_axisym), allocatable :: sys
+      ! State vectors
+      type(nek_dvector), allocatable :: bf, eps, couette
+      real(dp) :: tol, a, b, unorm, err, refnorm, dF
+      integer :: i, e
+      logical :: was_fixed_point, have_ref
+      character(len=128) :: msg
+
+      if (istep.eq.0) then
+         call log_section('newton test settings (Taylor-Couette, 2Dh)')
+         call log_setting('if_load_BF', if_load_BF)
+         call log_setting('noise_level', noise_level)
+         call log_setting('n_dns', n_dns)
+         call log_setting('if_newton', if_newton)
+         call log_setting('newton_tol', newton_tol)
+         call log_setting('tol_mode', tol_mode)
+         call log_setting('couette_tol', couette_tol)
+
+         allocate(bf, eps, couette)
+         call bf%init(); call eps%init(); call couette%init()
+
+         ! set up timers (Lightkrylov + neklab)
+         call neklab_initialize_timers(if_csv_out = .true.)
+
+         ! analytical circular Couette flow: u_theta = a r + b/r
+         a = (omo*ro**2 - omi*ri**2)/(ro**2 - ri**2)
+         b = (omi - omo)*ri**2*ro**2/(ro**2 - ri**2)
+         call couette%zero()
+         do e = 1, nelv
+            couette%theta(:,:,:,e,1) = a*ym1(:,:,:,e) + b/ym1(:,:,:,e)
+         end do
+         unorm = couette%norm()
+
+         ! initial guess: the reference fixed point (fast) or rest (full)
+         if (if_load_BF) call load_fld('BF.fld')
+         call nek2vec(bf, vx, vy, vz, pr, t)
+
+         ! add noise, relative to the norm of the start, to challenge Newton
+         if (noise_level > 0.0_dp .and. bf%norm() > 0.0_dp) then
+            call eps%rand(ifnorm=.true.)
+            call bf%axpby(noise_level*bf%norm(), eps, 1.0_dp)
+         end if
+
+         ! define system
+         sys = nek_system_2Dh_axisym()
+         sys%jacobian = nek_jacobian_2Dh_axisym()
+         sys%jacobian%X = bf
+
+         ! DNS: n_warmup evaluations of the map, X <- phi_T(X)
+         dF = 0.0_dp
+         do i = 1, n_warmup
+            call sys%response(bf, eps, newton_tol)
+            call bf%axpby(1.0_dp, eps, 1.0_dp)
+            dF = eps%norm()
+            write(msg, '(A,I0,A,E16.7)') 'dns ', i, ': |phi_T(X) - X| = ', dF
+            call nek_log_message(msg, 'main')
+         end do
+         if (n_warmup > 0) call report('dns_last_increment', dF)
+
+         ! Newton
+         tol = newton_tol
+         call newton_fixed_point_iteration(sys, bf, tol,
+     &                  tol_mode             = tol_mode,
+     &                  input_is_fixed_point = was_fixed_point)
+         call check('newton_2Dh.started_off_fixed_point', .not. was_fixed_point)
+         call report('newton_residual_evals', real(sys%get_eval_counter(), dp))
+
+         ! results
+         call report('bf_norm', bf%norm())
+         call eps%axpby(1.0_dp, bf, 0.0_dp)
+         call eps%sub(couette)
+         err = eps%norm()/unorm
+         call report('couette_error', err)
+         write(msg, '(A,ES9.2,A,ES9.2)') '|u - u_couette|/|u_couette| ',err, ' > ', couette_tol
+         call check('taylor_couette.couette_profile',err <= couette_tol, tol=couette_tol, info=msg)
+
+         ! error against the reference base flow
+         inquire(file='ref_BF.fld', exist=have_ref)
+         if (have_ref) then
+            call load_dvec('ref_BF.fld', eps)
+            refnorm = eps%norm()
+            call eps%sub(bf)
+            call report('bf_error', eps%norm()/refnorm)
+         end if
+
+         ! the final base flow: BFTtc0.f00001
+         call outpost_nek(bf, 'BF_')
+
+         ! Finalize timers (lightkrylov + neklab)
+         call neklab_finalize_timers(system=sys, linop=sys%jacobian)
+
+         call bf%free(); call eps%free(); call couette%free()
+         deallocate(bf, eps, couette)
+         call tests_completed()
+      end if
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     Steady walls (no spin-up ramp): every evaluation of the map restarts
+c     at time = 0, so a time-dependent wall would change the map.
+c     Perturbations (jp /= 0, Jacobian): homogeneous.
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      real ri,ro,omi,omo
+      common /tcpar/ ri,ro,omi,omo
+
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .ne. 0) return
+
+c     swirl: u_theta = Omega r on each cylinder
+      if (y .lt. 0.5*(ri+ro)) then
+         temp = omi*ri           ! inner cylinder
+      else
+         temp = omo*ro           ! outer cylinder
+      endif
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     Fluid at rest (full: the Couette profile develops by itself).
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use stdlib_logger, only: information_level
+      use LightKrylov_Logger
+      use neklab
+      use neklab_2Dh
+      include 'SIZE'
+      include 'TOTAL'
+      real ri,ro,omi,omo
+      common /tcpar/ ri,ro,omi,omo
+
+      call logger_setup(nio=0, log_level=information_level, log_stdout=.false., log_timestamp=.true.)
+
+c     geometry and rotation rates (the only place they are set; must match
+c     the mesh): eta = ri/ro = 0.92, gap d = 1
+      ri  = 11.5_dp
+      ro  = 12.5_dp
+      omi = 1.0_dp/ri       ! inner cylinder: u_theta(ri) = omi*ri = 1
+      omo = 0.0_dp          ! outer cylinder at rest
+
+c     curvature terms of the nonlinear 2Dh map (+u_theta^2/r, -u_r u_theta/r)
+      call enable_axisym_curvature_terms()
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      return
+      end
+c-----------------------------------------------------------------------
