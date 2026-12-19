@@ -1,9 +1,9 @@
 """Regression analyses of the lid-driven cavity, planar 2Dh (fast and full).
 
-   test/regression/cavity_steady_stability/   Eigs   direct + adjoint eigenpairs
-                                                     of the steady base flow BF.fld
+   test/regression/2Dh_cavity_steady_stability/   Eigs   direct + adjoint eigenpairs
+                                                  of the steady base flow BF.fld
 
-Each Analysis below becomes Cavity2Dh<name>Fast and Cavity2Dh<name>Full.
+Each Analysis below becomes 2DhCavity<name>Fast and 2DhCavity<name>Full.
 """
 from lib.neklabRegression import Analysis, Case, make_tests
 from suites.regression.twoDh_common import (SIZE_COMPLEX, eigenvalues, mode1_files,
@@ -13,10 +13,9 @@ EIGS_REF = "cavity2Dh/eigs"
 NEV = 2                    # modes computed by the full test
 
 EIGS = Analysis(
-   case=Case(folder="regression/cavity_steady_stability", name="cav2Dh"),
+   case=Case(folder="regression/2Dh_cavity_steady_stability", name="cav2Dh"),
    name="Eigs",
    reference=EIGS_REF,
-   # BF.fld: the base flow of the case folder (no Newton test for it)
    saves_fields=mode1_files("cav2Dh"),
    reference_fields=mode1_reference_fields(EIGS_REF),
    checks=["eigs_2Dh.adjoint_conjugate"],
@@ -34,4 +33,4 @@ EIGS = Analysis(
    ),
 )
 
-globals().update(make_tests(EIGS, module=__name__, prefix="Cavity2Dh"))
+globals().update(make_tests(EIGS, module=__name__, prefix="2DhCavity"))

@@ -1,0 +1,39 @@
+#
+# Obliquely driven cavity (des Boscs & Kuhlmann 2021), neklab 2Dh.
+#
+# Scaling used here (advective): width h = 1, lid speed |U| = 1,
+# nu = 1/Re. Eigenvalues come out as gamma_code = gamma_paper / Re
+# (the paper uses viscous units: time h^2/nu, lid speed Re).
+#
+[GENERAL]
+stopAt = numSteps
+numSteps = 2000000                 # mode 1 stops itself when steady
+dt = 0
+variableDt = yes
+targetCFL = 0.5
+timeStepper = BDF3
+writeControl = timeStep
+writeInterval = 50000
+dealiasing = yes
+
+userParam01 = 22.5       # lid yaw angle alpha [deg]; lid = (cos a, 0, sin a)
+userParam02 = 1.0        # aspect ratio Gamma (must match the mesh)
+
+[PROBLEMTYPE]
+equation = incompNS
+
+[PRESSURE]
+residualTol = 1.0e-10
+residualProj = yes
+
+[VELOCITY]
+residualTol = 1.0e-10
+density = 1.0
+viscosity = -650          # nu = 1/Re  (negative value = reciprocal)
+advection = yes
+
+[TEMPERATURE]             # carries w (spanwise velocity)
+rhoCp = 1.0               # must equal the density
+conductivity = -650       # must equal the viscosity
+residualTol = 1.0e-10
+advection = yes

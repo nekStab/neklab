@@ -74,13 +74,13 @@ c     -------------------------------------------------------------------
          do imode = 1, 2
             if_adjoint = (imode == 2)
             file_prefix = merge('dir', 'adj', imode == 1)
-            call nek_log_message('!-----------------|', 'main')
+            call    nek_log_message('!-----------------|', 'main')
             if (if_adjoint) then
                call nek_log_message('!     ADJOINT     |', 'main')
             else
                call nek_log_message('!      DIRECT     |', 'main')
             end if
-            call nek_log_message('!-----------------|', 'main')
+            call    nek_log_message('!-----------------|', 'main')
 
             call zero_basis(eigvecs)
             if (load_x0) then
@@ -119,7 +119,7 @@ c     -------------------------------------------------------------------
 
          ! adjoint eigenvalue = conj(direct eigenvalue)
          write(msg, '(A,ES9.2,A,ES9.2)') '|lambda_adj - conj(lambda_dir)| ',
-     &        abs(lambda1(2) - conjg(lambda1(1))), ' > ', conj_tol
+     &              abs(lambda1(2) - conjg(lambda1(1))), ' > ', conj_tol
          call check('eigs_2Dh.adjoint_conjugate',
      &              abs(lambda1(2) - conjg(lambda1(1))) <= conj_tol,
      &              tol=conj_tol, info=msg)
@@ -175,11 +175,12 @@ c-----------------------------------------------------------------------
       include 'TOTAL'
       include 'NEKUSE'
       integer ix,iy,iz,iside,eg
-      real alpha, gam, w0, ytop, eps
+      real angle, alpha, gamma, w0, ytop, eps
       pi    = 4.0_dp*atan(1.0_dp)
-      alpha = uparam(2)*pi/180.0_dp
-      gam   = uparam(4)
-      ytop  = 0.5_dp*gam
+      angle = uparam(1) ! lid yaw angle [deg]
+      gamma = uparam(2) ! aspect ratio (height/width)
+      alpha = angle*pi/180.0_dp
+      ytop  = 0.5_dp*gamma
       eps   = 1.0e-8_dp
 
       ux   = 0.0
