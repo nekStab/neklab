@@ -132,12 +132,15 @@
       
          module procedure nek_drand
          logical :: normalize
-         integer :: ix, iy, iz, iel, ieg, m
+         integer :: ix, iy, iz, iel, ieg, m, lvn, ltn
+         integer :: iface, kx1, kx2, ky1, ky2, kz1, kz2
          real(dp) :: xl(ldim), fcoeff(3), alpha
          call check_ready(allocated(self%vx), 'self', 'nek_drand')
          normalize = optval(ifnorm, .false.)
-      
-         ifield = 1 ! for bcdirvc
+
+         lvn = nx1*ny1*nz1*nelv
+         ltn = nx1*ny1*nz1*nelt
+         ifield = 1 ! dssum/dsavg on the velocity mesh
 
          do iel = 1, nelv
          do iz = 1, lz1
@@ -175,24 +178,68 @@
          end do
          end do
          end do
+
+      ! zero out noise on the cyclic boundary to avoid spurious modes
+         if (ifcyclic) then
+            do iel = 1, nelv
+            do iface = 1, 2*ndim
+            if (cbc(iface, iel, 1) == 'P  ') then
+               call facind(kx1, kx2, ky1, ky2, kz1, kz2, lx1, ly1, lz1, iface)
+               do iz = kz1, kz2
+               do iy = ky1, ky2
+               do ix = kx1, kx2
+                  self%vx(ix, iy, iz, iel) = 0.0_dp
+                  self%vy(ix, iy, iz, iel) = 0.0_dp
+                  if (if3d) self%vz(ix, iy, iz, iel) = 0.0_dp
+                  if (ifto) self%theta(ix, iy, iz, iel, 1) = 0.0_dp
+               end do
+               end do
+               end do
+            end if
+            end do
+            end do
+         end if
       
       ! Face averaging.
          call opdssum(self%vx, self%vy, self%vz)
          call opcolv(self%vx, self%vy, self%vz, vmult)
-         call dsavg(self%vx)
-         call dsavg(self%vy)
-         if (if3d) call dsavg(self%vz)
-         call bcdirvc(self%vx, self%vy, self%vz, v1mask, v2mask, v3mask)
-      
          if (ifto) call dsavg(self%theta(:, :, :, :, 1))
-         if (ifto) call bcdirsc(self%theta(:, :, :, :, 1))
          if (ldimt > 1) then
             do m = 2, ldimt
                if (ifpsco(m - 1)) call dsavg(self%theta(:, :, :, :, m))
-               if (ifpsco(m - 1)) call bcdirsc(self%theta(:, :, :, :, m))
             end do
          end if
-         
+
+      ! Homogeneous Dirichlet conditions
+         call col2(self%vx, v1mask, lvn)
+         call col2(self%vy, v2mask, lvn)
+         if (if3d) call col2(self%vz, v3mask, lvn)
+         if (ifto) call col2(self%theta(:, :, :, :, 1), tmask(1, 1, 1, 1, 1), ltn)
+         if (ldimt > 1) then
+            do m = 2, ldimt
+               if (ifpsco(m - 1)) call col2(self%theta(:, :, :, :, m), tmask(1, 1, 1, 1, m), ltn)
+            end do
+         end if
+
+      ! 2Dh (axisymmetric with swirl)
+         if (ifto .and. ifaxis .and. ifaziv) then
+         do iel = 1, nelv
+         do iface = 1, 2*ndim
+            select case (cbc(iface, iel, 1))
+            case ('W  ', 'v  ', 'V  ', 'vl ', 'VL ', 'mv ', 'MV ')
+               call facind(kx1, kx2, ky1, ky2, kz1, kz2, lx1, ly1, lz1, iface)
+               do iz = kz1, kz2
+               do iy = ky1, ky2
+               do ix = kx1, kx2
+                  self%theta(ix, iy, iz, iel, 1) = 0.0_dp
+               end do
+               end do
+               end do
+            end select
+         end do
+         end do
+         end if
+
       ! clear restart fields if present (before scal, which also scales them)
          if (allocated(self%rst)) self%rst%nrst = 0
       ! clear pressure

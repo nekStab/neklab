@@ -50,7 +50,7 @@
       ! Exchange the storage of two vectors without copying (move_alloc).
          type(nek_ext_dvector), allocatable :: tmp
          logical :: flag
-         real(kind=dp) :: t_
+         real(dp) :: t_
          select type (other)
          type is (nek_ext_dvector)
             allocate(tmp)
@@ -87,11 +87,14 @@
       
          module procedure nek_ext_drand
          logical :: normalize
-         integer :: ix, iy, iz, iel, ieg, m
-         real(kind=dp) :: xl(ldim), fcoeff(3), alpha
+         integer :: ix, iy, iz, iel, ieg, m, lvn, ltn
+         integer :: iface, kx1, kx2, ky1, ky2, kz1, kz2
+         real(dp) :: xl(ldim), fcoeff(3), alpha
          call check_ready(allocated(self%vx), 'self', 'nek_ext_drand')
          normalize = optval(ifnorm, .false.)
       
+         lvn = nx1*ny1*nz1*nelv
+         ltn = nx1*ny1*nz1*nelt
          ifield = 1 ! for bcdirvc
 
          do iel = 1, nelv
@@ -134,18 +137,41 @@
       ! Face averaging.
          call opdssum(self%vx, self%vy, self%vz)
          call opcolv(self%vx, self%vy, self%vz, vmult)
-         call dsavg(self%vx)
-         call dsavg(self%vy)
-         if (if3d) call dsavg(self%vz)
-         call bcdirvc(self%vx, self%vy, self%vz, v1mask, v2mask, v3mask)
-      
          if (ifto) call dsavg(self%theta(:, :, :, :, 1))
-         if (ifto) call bcdirsc(self%theta(:, :, :, :, 1))
          if (ldimt > 1) then
             do m = 2, ldimt
                if (ifpsco(m - 1)) call dsavg(self%theta(:, :, :, :, m))
-               if (ifpsco(m - 1)) call bcdirsc(self%theta(:, :, :, :, m))
             end do
+         end if
+
+      ! Homogeneous Dirichlet conditions
+         call col2(self%vx, v1mask, lvn)
+         call col2(self%vy, v2mask, lvn)
+         if (if3d) call col2(self%vz, v3mask, lvn)
+         if (ifto) call col2(self%theta(:, :, :, :, 1), tmask(1, 1, 1, 1, 1), ltn)
+         if (ldimt > 1) then
+            do m = 2, ldimt
+               if (ifpsco(m - 1)) call col2(self%theta(:, :, :, :, m), tmask(1, 1, 1, 1, m), ltn)
+            end do
+         end if
+
+      ! 2Dh (axisymmetric with swirl)
+         if (ifto .and. ifaxis .and. ifaziv) then
+         do iel = 1, nelv
+         do iface = 1, 2*ndim
+            select case (cbc(iface, iel, 1))
+            case ('W  ', 'v  ', 'V  ', 'vl ', 'VL ', 'mv ', 'MV ')
+               call facind(kx1, kx2, ky1, ky2, kz1, kz2, lx1, ly1, lz1, iface)
+               do iz = kz1, kz2
+               do iy = ky1, ky2
+               do ix = kx1, kx2
+                  self%theta(ix, iy, iz, iel, 1) = 0.0_dp
+               end do
+               end do
+               end do
+            end select
+         end do
+         end do
          end if
 
          call random_number(self%T)
@@ -295,7 +321,7 @@
 
          module procedure nek_ext_ddot
          character(len=*), parameter :: this_procedure = 'nek_ext_ddot'
-         real(kind=dp), external :: glsc3
+         real(dp), external :: glsc3
          integer :: lvn, m
 
          lvn = nx1*ny1*nz1*nelv

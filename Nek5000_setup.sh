@@ -84,6 +84,29 @@ else
     echo "Skipping modification."
 fi
 
+# Modify core/subs1.f to allow switching back and forth between variable and constant dt runs
+read -p "Do you want to modify a line in core/subs1.f to allow both variable and fixed dt in the same case? (y/n): " confirm
+if [ "$confirm" == "y" ] || [ "$confirm" == "Y" ]; then
+    echo "Modifying core/subs1.f..."
+    FILE_PATH="core/subs1.f"
+    cp "$FILE_PATH" "${FILE_PATH}.original"
+    if [ "$OS" == "Linux" ]; then
+        sed -i 's/save    iffxdt/common \/FIXDT\/ iffxdt/g' "$FILE_PATH" # replace line
+        sed -i '/data    iffxdt/s/^/c/' "$FILE_PATH" # comment line
+    elif [ "$OS" == "Darwin" ]; then
+        sed -i '' 's/save    iffxdt/common \/FIXDT\/ iffxdt/g' "$FILE_PATH"
+        sed -i '' '/data    iffxdt/s/^/c/' "$FILE_PATH"
+    fi
+    if cmp -s "$FILE_PATH" "${FILE_PATH}.original"; then
+        echo "No match found in $FILE_PATH. No replacement made."
+    else
+        echo "Line in $FILE_PATH successfully replaced."
+    fi
+    rm "${FILE_PATH}.original"
+else
+    echo "Skipping modification."
+fi
+
 # Modify core/perturb.f
 read -p "Do you want to fix a bug in core/perturb.f? (y/n): " confirm
 if [ "$confirm" == "y" ] || [ "$confirm" == "Y" ]; then
