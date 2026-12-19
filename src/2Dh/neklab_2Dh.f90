@@ -60,7 +60,6 @@
          public :: exptA_2Dh_axisym_linop
          public :: exptA_2Dh_axisym_linop_real
          public :: floquet_2Dh_axisym_linop
-         public :: cfl_limit_2Dh
 
       ! Torus / helix application
          public :: nek_t2Dh, t2Dh

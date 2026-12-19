@@ -2,16 +2,28 @@
       !! exp(tau A) of the linearised 2Dh equations: one integration of the
       !! 2Dh linear stepper over tau, about the fixed base flow self%baseflow.
       !!
-      !! recompute_dt per operator and call is that of the origin code (it
-      !! differs between init and matvec). Both recompute dt from the same base
-      !! flow and CFL target, so it is kept: changing it would move the numbers
-      !! of the origin cases.
-      !!
-      !! Options (init): cfl_limit [0.4]. Restarts: see neklab_2Dh_linops.
+      !! Same structure as the core exponential_propagator_temp (exptA_temp_linop):
+      !! init resolves and logs the settings (set_option), sets the base flow and
+      !! Nek for the perturbation solver; matvec/rmatvec set the base flow and
+      !! Nek, integrate nsteps with the restart fields of vec_in, copy out and
+      !! compute the restart fields of vec_out. The init routines are written
+      !! out per operator, as in core; the matvec sequence is written once
+      !! (run_real, run_complex) for the direct and adjoint of all three
+      !! operators, which differ only by transpose and the step. What differs
+      !! from core:
+      !!   - the stepper: nek_advance_2Dh_axisym(alpha) / nek_advance_2Dh_planar
+      !!     instead of nek_advance;
+      !!   - nek_zvector in Re/Im slots 1, 2 for the complex operators;
+      !!   - the solver setup of the package (init_2Dh_axisym/planar), torsion
+      !!     taken from the solver, the W check of the planar operator;
+      !!   - with torsion, the pressure is not propagated: prp is zeroed at the
+      !!     start and the pressure of vec_out is zero (the origin's helix
+      !!     operator).
          use stdlib_optval, only: optval
          use LightKrylov_Logger, only: type_error
-         use neklab_nek_setup, only: setup_linear_solver, nek_log_message, nek_log_warning, nek_stop_error
-         use neklab_logging, only: set_option, SRC_DEFAULT
+         use neklab_logging, only: set_option, log_setting, SRC_NONE, SRC_USR, SRC_PAR, SRC_DEFAULT
+         use neklab_nek_setup, only: setup_linear_solver, nek_status
+         use neklab_nek_setup, only: nek_log_message, nek_log_information, nek_log_warning, nek_stop_error
          use neklab_2Dh_utils, only: nek2vec, vec2nek
          use neklab_2Dh_planar, only: init_2Dh_planar
          use neklab_2Dh_axisym, only: init_2Dh_axisym
@@ -21,384 +33,499 @@
          include "SIZE"
          include "TOTAL"
          character(len=*), parameter :: this_module = 'neklab_2Dh_linops'
-         integer, parameter :: lp = lx2*ly2*lz2*lelv
          integer, parameter :: STEP_AXISYM = 1, STEP_PLANAR = 2
+      !! Kind of 2Dh stepper (step_2Dh).
 
       contains
 
       !====================================================================
-      !     AXISYMMETRIC, REAL (alpha = 0, lpert = 1)
+      !     AXISYMMETRIC, REAL (alpha = 0)
       !====================================================================
 
-         module subroutine init_exptA_2Dh_axisym_real(self, cfl_limit, recompute_dt)
-            class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-            real(dp), optional, intent(in) :: cfl_limit
-            logical, optional, intent(in) :: recompute_dt
-            character(len=*), parameter :: this_procedure = 'init_exptA_2Dh_axisym_real'
-            if (lpert < 1) call nek_stop_error('The real 2Dh operator (alpha = 0) needs lpert >= 1 '//
-     &         'in SIZE: recompile.', this_module, this_procedure)
-            if (lpert > 1) call nek_log_message('lpert > 1: slot 2 runs as a decoupled copy '//
-     &         '(twice the cost of an lpert = 1 build).', this_module, this_procedure)
-            call set_cfl(self%cfl_limit, cfl_limit, this_procedure)
-            call set_rdt(self%rdt, recompute_dt, this_procedure)
-            call check_baseflow(self%baseflow, self%tau, this_procedure)
-            call init_2Dh_axisym(.true.)                ! no-op if already done
+         module procedure init_exptA_2Dh_axisym_real
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_real_init'
+         logical :: silent_
+         if (lpert > 1) call nek_log_message('lpert > 1: slot 2 runs as a decoupled copy '//
+     &      '(twice the cost of an lpert = 1 build).', this_module, this_procedure)
+         silent_ = optval(silent, .false.)
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+         ! base flow
+            if (present(bf)) then
+               self%baseflow = bf
+               call log_setting('baseflow norm', self%baseflow%norm(), SRC_USR, m, p)
+            end if
+            call check_baseflow(self%baseflow, self%tau, p)
+
+         ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+
+         ! tolerances: vtol = ptol * vtol/ptol ratio
+            call set_option('pressure tol', opts%ptol, param(21), SRC_PAR, m, p, ptol)
+            opts%vtol = opts%ptol * opts%p2v_factor
+            param(21) = opts%ptol
+            param(22) = opts%vtol
+            call log_setting('velocity tol', opts%vtol, SRC_NONE, m, p)
+
+         ! recompute_dt
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
+
+         ! 2Dh solver (no-op if already done)
+            call init_2Dh_axisym(.true.)
+
+         ! For the baseflow field for dt/nsteps/cfl computation.
             call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-            call nek_log_message('Set self%baseflow -> vx, vy, vz, pr, t', this_module, this_procedure)
+            call nek_log_information('Set self%baseflow -> vx, vy, vz, pr, t', m, p)
+         ! Setup Nek5000 for perturbation solver.
             call setup_linear_solver(solve_baseflow    = .false.,
      &                               solve_temperature = .true.,
+     &                               silent            = .true.,
      &                               endtime           = self%tau,
-     &                               recompute_dt      = rdt_of(self%rdt, .false.),
-     &                               cfl_limit         = self%cfl_limit)
-            self%is_set = .true.
-         end subroutine init_exptA_2Dh_axisym_real
+     &                               recompute_dt      = opts%recompute_dt,
+     &                               cfl_limit         = opts%cfl_limit,
+     &                               vtol              = opts%vtol,
+     &                               ptol              = opts%ptol)
+            if (.not. silent_) call nek_status(.true.)
 
-         module subroutine exptA_2Dh_axisym_matvec_real(self, vec_in, vec_out)
-            class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-            class(abstract_vector_rdp), intent(in) :: vec_in
-            class(abstract_vector_rdp), intent(inout) :: vec_out
-            call axisym_real(self, vec_in, vec_out, .false., 'exptA_2Dh_axisym_matvec_real')
-         end subroutine exptA_2Dh_axisym_matvec_real
+            opts%is_set = .true.
+         end associate
+         end procedure
 
-         module subroutine exptA_2Dh_axisym_rmatvec_real(self, vec_in, vec_out)
-            class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-            class(abstract_vector_rdp), intent(in) :: vec_in
-            class(abstract_vector_rdp), intent(inout) :: vec_out
-            call axisym_real(self, vec_in, vec_out, .true., 'exptA_2Dh_axisym_rmatvec_real')
-         end subroutine exptA_2Dh_axisym_rmatvec_real
+         module procedure exptA_2Dh_axisym_matvec_real
+         call run_real(self%baseflow, self%tau, self%opts,
+     &                 vec_in, vec_out, .false., 'exptA_2Dh_axisym_real_matvec')
+         end procedure
 
-         subroutine axisym_real(self, vec_in, vec_out, transpose, this_procedure)
-            class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
-            class(abstract_vector_rdp), intent(in) :: vec_in
-            class(abstract_vector_rdp), intent(inout) :: vec_out
-            logical, intent(in) :: transpose
-            character(len=*), intent(in) :: this_procedure
-            if (.not. self%is_set) call nek_stop_error('Operator used uninitialized: call init().',
-     &         this_module, this_procedure)
-            select type (vec_in)
-            type is (nek_dvector)
-               select type (vec_out)
-               type is (nek_dvector)
-                  call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-                  call setup_linear_solver(transpose         = transpose,
-     &                                     silent            = .false.,
-     &                                     solve_temperature = .true.,
-     &                                     endtime           = self%tau,
-     &                                     recompute_dt      = rdt_of(self%rdt, .true.),
-     &                                     cfl_limit         = self%cfl_limit)
-                  call run_real(vec_in, vec_out, STEP_AXISYM, 0.0_dp, .false.)
-               class default
-                  call type_error('vec_out', 'nek_dvector', 'INOUT', this_module, this_procedure)
-               end select
-            class default
-               call type_error('vec_in', 'nek_dvector', 'IN', this_module, this_procedure)
-            end select
-         end subroutine axisym_real
+         module procedure exptA_2Dh_axisym_rmatvec_real
+         call run_real(self%baseflow, self%tau, self%opts,
+     &                 vec_in, vec_out, .true., 'exptA_2Dh_axisym_real_rmatvec')
+         end procedure
+
+         module procedure exptA_2Dh_axisym_compute_rst_real
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_real_compute_rst'
+         select type (vec_out)
+         type is (nek_dvector)
+            call compute_rst_d(vec_out, nrst, this_procedure)
+         class default
+            call type_error('vec_out', 'nek_dvector', 'OUT', this_module, this_procedure)
+         end select
+         end procedure
+
+         module procedure exptA_2Dh_axisym_get_rst_real
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_real_get_rst'
+         select type (vec_in)
+         type is (nek_dvector)
+            call get_rst_d(vec_in, istep)
+         class default
+            call type_error('vec_in', 'nek_dvector', 'IN', this_module, this_procedure)
+         end select
+         end procedure
 
       !====================================================================
       !     AXISYMMETRIC, COMPLEX (any alpha, lpert = 2; torsion automatic)
       !====================================================================
 
-         module subroutine init_exptA_2Dh_axisym(self, cfl_limit, recompute_dt)
-            class(exptA_2Dh_axisym_linop), intent(inout) :: self
-            real(dp), optional, intent(in) :: cfl_limit
-            logical, optional, intent(in) :: recompute_dt
-            character(len=*), parameter :: this_procedure = 'init_exptA_2Dh_axisym'
-            character(len=256) :: msg
-            if (lpert /= 2) call nek_stop_error('The complex 2Dh operator needs lpert = 2 '//
-     &         '(Re and Im slots) in SIZE: recompile.', this_module, this_procedure)
-            call check_baseflow(self%baseflow, self%tau, this_procedure)
-            call set_cfl(self%cfl_limit, cfl_limit, this_procedure)
-            call set_rdt(self%rdt, recompute_dt, this_procedure)
-            call init_2Dh_axisym(.true.)                ! no-op if already done; activates torsion
+         module procedure init_exptA_2Dh_axisym
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_init'
+         logical :: silent_
+         if (lpert /= 2) call nek_stop_error('The complex 2Dh operator needs lpert = 2 '//
+     &      '(Re and Im slots) in SIZE: recompile.', this_module, this_procedure)
+         silent_ = optval(silent, .false.)
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+         ! base flow
+            if (present(bf)) then
+               self%baseflow = bf
+               call log_setting('baseflow norm', self%baseflow%norm(), SRC_USR, m, p)
+            end if
+            call check_baseflow(self%baseflow, self%tau, p)
+
+         ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+
+         ! tolerances: vtol = ptol * vtol/ptol ratio
+            call set_option('pressure tol', opts%ptol, param(21), SRC_PAR, m, p, ptol)
+            opts%vtol = opts%ptol * opts%p2v_factor
+            param(21) = opts%ptol
+            param(22) = opts%vtol
+            call log_setting('velocity tol', opts%vtol, SRC_NONE, m, p)
+
+         ! recompute_dt
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
+
+         ! 2Dh solver (no-op if already done; activates torsion)
+            call init_2Dh_axisym(.true.)
             self%torsion = .not. lambda_eq_zero
-            call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-            call nek_log_message('Set self%baseflow -> vx, vy, vz, pr, t', this_module, this_procedure)
-            write (msg, '(A,ES14.6,A,ES14.6,A,ES14.6)') 'axisym propagator: alpha =', self%alpha,
-     &         ', lambda =', torsion_lambda(), ', tau =', self%tau
-            call nek_log_message(msg, this_module, this_procedure)
+            call log_setting('alpha', self%alpha, SRC_USR, m, p)
+            call log_setting('lambda (torsion)', torsion_lambda(), SRC_NONE, m, p)
             if (self%alpha == 0.0_dp) call nek_log_message('alpha = 0: Re and Im are '//
      &         'independent real problems (exptA_2Dh_axisym_linop_real does one at half the cost).',
-     &         this_module, this_procedure)
-      ! origin: torus init without, helix init with dt recomputation
+     &         m, p)
+
+         ! For the baseflow field for dt/nsteps/cfl computation.
+            call vec2nek(vx, vy, vz, pr, t, self%baseflow)
+            call nek_log_information('Set self%baseflow -> vx, vy, vz, pr, t', m, p)
+         ! Setup Nek5000 for perturbation solver.
             call setup_linear_solver(solve_baseflow    = .false.,
      &                               solve_temperature = .true.,
+     &                               silent            = .true.,
      &                               endtime           = self%tau,
-     &                               recompute_dt      = rdt_of(self%rdt, self%torsion),
-     &                               cfl_limit         = self%cfl_limit)
-            self%is_set = .true.
-         end subroutine init_exptA_2Dh_axisym
+     &                               recompute_dt      = opts%recompute_dt,
+     &                               cfl_limit         = opts%cfl_limit,
+     &                               vtol              = opts%vtol,
+     &                               ptol              = opts%ptol)
+            if (.not. silent_) call nek_status(.true.)
 
-         module subroutine exptA_2Dh_axisym_matvec(self, vec_in, vec_out)
-            class(exptA_2Dh_axisym_linop), intent(inout) :: self
-            class(abstract_vector_cdp), intent(in) :: vec_in
-            class(abstract_vector_cdp), intent(inout) :: vec_out
-            call axisym_complex(self, vec_in, vec_out, .false., 'exptA_2Dh_axisym_matvec')
-         end subroutine exptA_2Dh_axisym_matvec
+            opts%is_set = .true.
+         end associate
+         end procedure
 
-         module subroutine exptA_2Dh_axisym_rmatvec(self, vec_in, vec_out)
-      !! Adjoint: same alpha, same dt/nsteps; the adjoint terms switch on ifadj.
-            class(exptA_2Dh_axisym_linop), intent(inout) :: self
-            class(abstract_vector_cdp), intent(in) :: vec_in
-            class(abstract_vector_cdp), intent(inout) :: vec_out
-            call axisym_complex(self, vec_in, vec_out, .true., 'exptA_2Dh_axisym_rmatvec')
-         end subroutine exptA_2Dh_axisym_rmatvec
+         module procedure exptA_2Dh_axisym_matvec
+         call run_complex(self%baseflow, self%tau, self%opts, STEP_AXISYM, self%alpha,
+     &                    .false., self%torsion, vec_in, vec_out, .false., 'exptA_2Dh_axisym_matvec')
+         end procedure
 
-         subroutine axisym_complex(self, vec_in, vec_out, transpose, this_procedure)
-            class(exptA_2Dh_axisym_linop), intent(inout) :: self
-            class(abstract_vector_cdp), intent(in) :: vec_in
-            class(abstract_vector_cdp), intent(inout) :: vec_out
-            logical, intent(in) :: transpose
-            character(len=*), intent(in) :: this_procedure
-            if (.not. self%is_set) call nek_stop_error('Operator used uninitialized: call init().',
-     &         this_module, this_procedure)
-            select type (vec_in)
-            type is (nek_zvector)
-               select type (vec_out)
-               type is (nek_zvector)
-                  call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-      ! origin: torus matvec with, helix matvec without dt recomputation
-                  call setup_linear_solver(transpose         = transpose,
-     &                                     silent            = .false.,
-     &                                     solve_temperature = .true.,
-     &                                     endtime           = self%tau,
-     &                                     recompute_dt      = rdt_of(self%rdt, .not. self%torsion),
-     &                                     cfl_limit         = self%cfl_limit)
-      ! origin: the helix operator propagates the velocity only (prp zeroed
-      ! at the start and the end)
-                  call run_complex(vec_in, vec_out, STEP_AXISYM, self%alpha, .false.,
-     &                             self%torsion)
-               class default
-                  call type_error('vec_out', 'nek_zvector', 'INOUT', this_module, this_procedure)
-               end select
-            class default
-               call type_error('vec_in', 'nek_zvector', 'IN', this_module, this_procedure)
-            end select
-         end subroutine axisym_complex
+         module procedure exptA_2Dh_axisym_rmatvec
+         call run_complex(self%baseflow, self%tau, self%opts, STEP_AXISYM, self%alpha,
+     &                    .false., self%torsion, vec_in, vec_out, .true., 'exptA_2Dh_axisym_rmatvec')
+         end procedure
+
+         module procedure exptA_2Dh_axisym_compute_rst
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_compute_rst'
+         select type (vec_out)
+         type is (nek_zvector)
+            call compute_rst_z(vec_out, nrst, STEP_AXISYM, self%alpha, .false., this_procedure)
+         class default
+            call type_error('vec_out', 'nek_zvector', 'OUT', this_module, this_procedure)
+         end select
+         end procedure
+
+         module procedure exptA_2Dh_axisym_get_rst
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_axisym_get_rst'
+         select type (vec_in)
+         type is (nek_zvector)
+            call get_rst_z(vec_in, istep)
+         class default
+            call type_error('vec_in', 'nek_zvector', 'IN', this_module, this_procedure)
+         end select
+         end procedure
 
       !====================================================================
       !     PLANAR, COMPLEX (betaz /= 0, lpert = 2)
       !====================================================================
 
-         module subroutine init_exptA_2Dh_planar(self, cfl_limit, recompute_dt)
-            class(exptA_2Dh_planar_linop), intent(inout) :: self
-            real(dp), optional, intent(in) :: cfl_limit
-            logical, optional, intent(in) :: recompute_dt
-            character(len=*), parameter :: this_procedure = 'init_exptA_2Dh_planar'
-            character(len=256) :: msg
-            logical :: if_advW
-            real(dp) :: wmax
-            real(dp), external :: glamax
-            if (self%betaz == 0.0_dp) call nek_stop_error('betaz = 0 is a plain 2D problem with w '//
-     &         'as a passive scalar: use exptA_temp_linop with the temperature as w.',
-     &         this_module, this_procedure)
-            if (lpert /= 2) call nek_stop_error('The planar 2Dh operator needs lpert = 2 '//
-     &         '(Re and Im slots) in SIZE: recompile.', this_module, this_procedure)
-            call check_baseflow(self%baseflow, self%tau, this_procedure)
-            call set_cfl(self%cfl_limit, cfl_limit, this_procedure)
-            call set_rdt(self%rdt, recompute_dt, this_procedure)
-            call init_2Dh_planar(.true.)                ! no-op if already done
+         module procedure init_exptA_2Dh_planar
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_planar_init'
+         logical :: silent_, if_advW
+         if (self%betaz == 0.0_dp) call nek_stop_error('betaz = 0 is a plain 2D problem with w '//
+     &      'as a passive scalar: use exptA_temp_linop with the temperature as w.',
+     &      this_module, this_procedure)
+         if (lpert /= 2) call nek_stop_error('The planar 2Dh operator needs lpert = 2 '//
+     &      '(Re and Im slots) in SIZE: recompile.', this_module, this_procedure)
+         silent_ = optval(silent, .false.)
+         associate (opts => self%opts, m => this_module, p => this_procedure)
+         ! base flow
+            if (present(bf)) then
+               self%baseflow = bf
+               call log_setting('baseflow norm', self%baseflow%norm(), SRC_USR, m, p)
+            end if
+            call check_baseflow(self%baseflow, self%tau, p)
+
+         ! solver
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
+            call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
+
+         ! tolerances: vtol = ptol * vtol/ptol ratio
+            call set_option('pressure tol', opts%ptol, param(21), SRC_PAR, m, p, ptol)
+            opts%vtol = opts%ptol * opts%p2v_factor
+            param(21) = opts%ptol
+            param(22) = opts%vtol
+            call log_setting('velocity tol', opts%vtol, SRC_NONE, m, p)
+
+         ! recompute_dt
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
+
+         ! 2Dh solver (no-op if already done)
+            call init_2Dh_planar(.true.)
+            call log_setting('betaz', self%betaz, SRC_USR, m, p)
+
+         ! For the baseflow field for dt/nsteps/cfl computation.
             call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-            call nek_log_message('Set self%baseflow -> vx, vy, vz, pr, t', this_module, this_procedure)
+            call nek_log_information('Set self%baseflow -> vx, vy, vz, pr, t', m, p)
+         ! Spanwise advection by W (checked on the base flow)
+            if_advW = check_W(self%if_advW)
+            call log_setting('W advection', if_advW, src_W(self%if_advW), m, p)
+         ! Setup Nek5000 for perturbation solver.
             call setup_linear_solver(solve_baseflow    = .false.,
      &                               solve_temperature = .true.,
+     &                               silent            = .true.,
      &                               endtime           = self%tau,
-     &                               recompute_dt      = rdt_of(self%rdt, .true.),
-     &                               cfl_limit         = self%cfl_limit)
-            if_advW = check_W(self%if_advW, self%betaz)
-            msg = 'W advection is '//merge('active.  ', 'inactive.', if_advW)
-            call nek_log_message(msg, this_module, this_procedure)
-            if (if_advW) then
-               wmax = glamax(t(1, 1, 1, 1, 1), lx1*ly1*lz1*nelv)
-               write (msg, '(A,1pE12.4)') '    max|W| = ', wmax
-               call nek_log_message(msg, this_module, this_procedure)
-               write (msg, '(A,1pE12.4)') '     betaz = ', self%betaz
-               call nek_log_message(msg, this_module, this_procedure)
-            end if
-            self%is_set = .true.
-         end subroutine init_exptA_2Dh_planar
+     &                               recompute_dt      = opts%recompute_dt,
+     &                               cfl_limit         = opts%cfl_limit,
+     &                               vtol              = opts%vtol,
+     &                               ptol              = opts%ptol)
+            if (.not. silent_) call nek_status(.true.)
 
-         module subroutine exptA_2Dh_planar_matvec(self, vec_in, vec_out)
-            class(exptA_2Dh_planar_linop), intent(inout) :: self
-            class(abstract_vector_cdp), intent(in) :: vec_in
-            class(abstract_vector_cdp), intent(inout) :: vec_out
-            call planar(self, vec_in, vec_out, .false., 'exptA_2Dh_planar_matvec')
-         end subroutine exptA_2Dh_planar_matvec
+            opts%is_set = .true.
+         end associate
+         end procedure
 
-         module subroutine exptA_2Dh_planar_rmatvec(self, vec_in, vec_out)
-      !! Same betaz and dt/nsteps as matvec: the adjoint terms switch on ifadj,
-      !! so this is the adjoint of the same discrete propagator.
-            class(exptA_2Dh_planar_linop), intent(inout) :: self
-            class(abstract_vector_cdp), intent(in) :: vec_in
-            class(abstract_vector_cdp), intent(inout) :: vec_out
-            call planar(self, vec_in, vec_out, .true., 'exptA_2Dh_planar_rmatvec')
-         end subroutine exptA_2Dh_planar_rmatvec
+         module procedure exptA_2Dh_planar_matvec
+         call run_complex(self%baseflow, self%tau, self%opts, STEP_PLANAR, self%betaz,
+     &                    self%if_advW, .false., vec_in, vec_out, .false., 'exptA_2Dh_planar_matvec')
+         end procedure
 
-         subroutine planar(self, vec_in, vec_out, transpose, this_procedure)
-            class(exptA_2Dh_planar_linop), intent(inout) :: self
+         module procedure exptA_2Dh_planar_rmatvec
+         call run_complex(self%baseflow, self%tau, self%opts, STEP_PLANAR, self%betaz,
+     &                    self%if_advW, .false., vec_in, vec_out, .true., 'exptA_2Dh_planar_rmatvec')
+         end procedure
+
+         module procedure exptA_2Dh_planar_compute_rst
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_planar_compute_rst'
+         select type (vec_out)
+         type is (nek_zvector)
+            call compute_rst_z(vec_out, nrst, STEP_PLANAR, self%betaz, check_W(self%if_advW),
+     &                         this_procedure)
+         class default
+            call type_error('vec_out', 'nek_zvector', 'OUT', this_module, this_procedure)
+         end select
+         end procedure
+
+         module procedure exptA_2Dh_planar_get_rst
+         character(len=*), parameter :: this_procedure = 'exptA_2Dh_planar_get_rst'
+         select type (vec_in)
+         type is (nek_zvector)
+            call get_rst_z(vec_in, istep)
+         class default
+            call type_error('vec_in', 'nek_zvector', 'IN', this_module, this_procedure)
+         end select
+         end procedure
+
+      !====================================================================
+      !     MATVEC / RMATVEC (shared by direct and adjoint)
+      !====================================================================
+      !! The core matvec sequence, written once:
+      !!   check is_set; base flow -> v[xyz]; setup_linear_solver(transpose);
+      !!   vec_in -> v[xyz]p; nsteps 2Dh steps with get_rst; v[xyz]p -> vec_out;
+      !!   compute_rst.
+      !! The adjoint differs only by transpose (ifadj in Nek): same wavenumber.
+
+         subroutine step_2Dh(kind, wav, advW)
+      !! One linear 2Dh step: axisymmetric at alpha = wav, or planar at
+      !! betaz = wav with the W advection advW.
+            integer, intent(in) :: kind
+            real(dp), intent(in) :: wav
+            logical, intent(in) :: advW
+            select case (kind)
+            case (STEP_AXISYM)
+               call nek_advance_2Dh_axisym(wav)
+            case (STEP_PLANAR)
+               call nek_advance_2Dh_planar(wav, advW)
+            end select
+         end subroutine step_2Dh
+
+         subroutine setup_matvec(bf, tau, opts, transpose, proc)
+      !! Base flow -> v[xyz] and Nek set up for the perturbation run.
+            type(nek_dvector), intent(in) :: bf
+            real(dp), intent(in) :: tau
+            type(nek_linop_2Dh_settings), intent(in) :: opts
+            logical, intent(in) :: transpose
+            character(len=*), intent(in) :: proc
+            if (.not. opts%is_set) call nek_stop_error('Operator used uninitialized.', this_module, proc)
+      ! Set baseflow.
+            call vec2nek(vx, vy, vz, pr, t, bf)
+      ! Set nek configuration (after the v[xzy] and v[xyz]p fields are updated)
+            call setup_linear_solver(transpose         = transpose,
+     &                               solve_temperature = .true.,
+     &                               silent            = .true.,
+     &                               endtime           = tau,
+     &                               recompute_dt      = opts%recompute_dt,
+     &                               cfl_limit         = opts%cfl_limit)
+         end subroutine setup_matvec
+
+         subroutine run_real(bf, tau, opts, vec_in, vec_out, transpose, proc)
+      !! Real propagator (alpha = 0).
+            type(nek_dvector), intent(in) :: bf
+            real(dp), intent(in) :: tau
+            type(nek_linop_2Dh_settings), intent(in) :: opts
+            class(abstract_vector_rdp), intent(in) :: vec_in
+            class(abstract_vector_rdp), intent(inout) :: vec_out
+            logical, intent(in) :: transpose
+            character(len=*), intent(in) :: proc
+            integer :: nrst
+            select type (vec_in)
+            type is (nek_dvector)
+               select type (vec_out)
+               type is (nek_dvector)
+
+                  nrst = abs(param(27)) - 1
+                  call setup_matvec(bf, tau, opts, transpose, proc)
+
+      ! Set initial condition for the linearized solver.
+                  call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
+
+      ! Integrate the equations forward in time.
+                  time = 0.0_dp
+                  do istep = 1, nsteps
+                     call step_2Dh(STEP_AXISYM, 0.0_dp, .false.)
+                     ! Set restart fields if present.
+                     if (istep <= nrst) call get_rst_d(vec_in, istep)
+                  end do
+
+      ! Copy the final solution to vector.
+                  call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
+
+      ! Compute restart fields.
+                  call compute_rst_d(vec_out, nrst, proc)
+
+               class default
+                  call type_error('vec_out', 'nek_dvector', 'OUT', this_module, proc)
+               end select
+            class default
+               call type_error('vec_in', 'nek_dvector', 'IN', this_module, proc)
+            end select
+         end subroutine run_real
+
+         subroutine run_complex(bf, tau, opts, kind, wav, advW_req, torsion,
+     &                          vec_in, vec_out, transpose, proc)
+      !! Complex propagators (Re/Im in slots 1, 2). Planar: the W advection is
+      !! checked on the base flow (check_W). Torsion: the pressure is not
+      !! propagated (prp zeroed at the start, pressure of vec_out zero; the
+      !! restart steps continue from the state before that zeroing).
+            type(nek_dvector), intent(in) :: bf
+            real(dp), intent(in) :: tau
+            type(nek_linop_2Dh_settings), intent(in) :: opts
+            integer, intent(in) :: kind
+            real(dp), intent(in) :: wav
+            logical, intent(in) :: advW_req, torsion
             class(abstract_vector_cdp), intent(in) :: vec_in
             class(abstract_vector_cdp), intent(inout) :: vec_out
             logical, intent(in) :: transpose
-            character(len=*), intent(in) :: this_procedure
-            logical :: if_advW
-            if (.not. self%is_set) call nek_stop_error('Operator used uninitialized: call init().',
-     &         this_module, this_procedure)
+            character(len=*), intent(in) :: proc
+            integer :: nrst
+            logical :: advW
             select type (vec_in)
             type is (nek_zvector)
                select type (vec_out)
                type is (nek_zvector)
-                  call vec2nek(vx, vy, vz, pr, t, self%baseflow)
-                  if_advW = check_W(self%if_advW, self%betaz)
-                  call setup_linear_solver(transpose         = transpose,
-     &                                     silent            = .false.,
-     &                                     solve_temperature = .true.,
-     &                                     endtime           = self%tau,
-     &                                     recompute_dt      = rdt_of(self%rdt, .false.),
-     &                                     cfl_limit         = self%cfl_limit)
-                  call run_complex(vec_in, vec_out, STEP_PLANAR, self%betaz, if_advW, .false.)
+
+                  nrst = abs(param(27)) - 1
+                  call setup_matvec(bf, tau, opts, transpose, proc)
+                  advW = .false.
+                  if (kind == STEP_PLANAR) advW = check_W(advW_req)
+
+      ! Set initial condition for the linearized solver (Re, Im slots).
+                  call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
+                  if (torsion) call rzero(prp, lx2*ly2*lz2*lelv*lpert)
+
+      ! Integrate the equations forward in time.
+                  time = 0.0_dp
+                  do istep = 1, nsteps
+                     call step_2Dh(kind, wav, advW)
+                     ! Set restart fields if present.
+                     if (istep <= nrst) call get_rst_z(vec_in, istep)
+                  end do
+
+      ! Copy the final solution to vector.
+                  call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
+                  if (torsion) call zero_pressure(vec_out)
+
+      ! Compute restart fields.
+                  call compute_rst_z(vec_out, nrst, kind, wav, advW, proc)
+
                class default
-                  call type_error('vec_out', 'nek_zvector', 'INOUT', this_module, this_procedure)
+                  call type_error('vec_out', 'nek_zvector', 'OUT', this_module, proc)
                end select
             class default
-               call type_error('vec_in', 'nek_zvector', 'IN', this_module, this_procedure)
+               call type_error('vec_in', 'nek_zvector', 'IN', this_module, proc)
             end select
-         end subroutine planar
+         end subroutine run_complex
+
+      !====================================================================
+      !     RESTART FIELDS (as core exptA_compute_rst / exptA_get_rst)
+      !====================================================================
+
+         subroutine compute_rst_d(vec_out, nrst, proc)
+            type(nek_dvector), intent(inout) :: vec_out
+            integer, intent(in) :: nrst
+            character(len=*), intent(in) :: proc
+            type(nek_dvector), allocatable :: vec_rst
+            integer :: itmp
+            real(dp) :: rtmp
+            ! nothing to do without restart storage or for a first-order scheme
+            if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
+            call begin_extra_steps(nrst, itmp, rtmp, proc)
+            allocate (vec_rst); call vec_rst%init()
+            do istep = nsteps + 1, nsteps + nrst
+               call step_2Dh(STEP_AXISYM, 0.0_dp, .false.)
+               call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
+               call vec_out%save_rst(vec_rst, istep - nsteps)
+            end do
+            call vec_rst%free(); deallocate (vec_rst)
+            call end_extra_steps(itmp, rtmp)
+         end subroutine compute_rst_d
+
+         subroutine compute_rst_z(vec_out, nrst, kind, wav, advW, proc)
+            type(nek_zvector), intent(inout) :: vec_out
+            integer, intent(in) :: nrst, kind
+            real(dp), intent(in) :: wav
+            logical, intent(in) :: advW
+            character(len=*), intent(in) :: proc
+            type(nek_zvector), allocatable :: vec_rst
+            integer :: itmp
+            real(dp) :: rtmp
+            ! nothing to do without restart storage or for a first-order scheme
+            if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
+            call begin_extra_steps(nrst, itmp, rtmp, proc)
+            allocate (vec_rst); call vec_rst%init()
+            do istep = nsteps + 1, nsteps + nrst
+               call step_2Dh(kind, wav, advW)
+               call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
+               call vec_out%save_rst(vec_rst, istep - nsteps)
+            end do
+            call vec_rst%free(); deallocate (vec_rst)
+            call end_extra_steps(itmp, rtmp)
+         end subroutine compute_rst_z
+
+         subroutine get_rst_d(vec_in, istep_)
+            type(nek_dvector), intent(in) :: vec_in
+            integer, intent(in) :: istep_
+            type(nek_dvector), allocatable :: vec_rst
+            if (.not. vec_in%has_rst_fields()) return
+            allocate (vec_rst); call vec_rst%init()
+            call vec_in%get_rst(vec_rst, istep_)
+            call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+            call vec_rst%free(); deallocate (vec_rst)
+         end subroutine get_rst_d
+
+         subroutine get_rst_z(vec_in, istep_)
+            type(nek_zvector), intent(in) :: vec_in
+            integer, intent(in) :: istep_
+            type(nek_zvector), allocatable :: vec_rst
+            if (.not. vec_in%has_rst_fields()) return
+            allocate (vec_rst); call vec_rst%init()
+            call vec_in%get_rst(vec_rst, istep_)
+            call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+            call vec_rst%free(); deallocate (vec_rst)
+         end subroutine get_rst_z
 
       !====================================================================
       !     HELPERS
       !====================================================================
 
-         subroutine set_cfl(cfl, cfl_usr, caller)
-      !! CFL target of an operator: the argument of init, else the default.
-            real(dp), intent(inout) :: cfl
-            real(dp), optional, intent(in) :: cfl_usr
-            character(len=*), intent(in) :: caller
-            cfl = 0.0_dp
-            call set_option('CFL limit', cfl, cfl_limit_2Dh, SRC_DEFAULT, this_module, caller,
-     &                      cfl_usr, vfmt='F20.8')
-         end subroutine set_cfl
-
-         subroutine set_rdt(rdt, rdt_usr, caller)
-      !! recompute_dt of an operator: -1 (origin choice) unless given.
-            integer, intent(out) :: rdt
-            logical, optional, intent(in) :: rdt_usr
-            character(len=*), intent(in) :: caller
-            rdt = -1
-            if (present(rdt_usr)) then
-               rdt = merge(1, 0, rdt_usr)
-               call nek_log_message('recompute_dt = '//merge('.true. ', '.false.', rdt_usr)//
-     &            ' (init and every matvec)', this_module, caller)
-            end if
-         end subroutine set_rdt
-
-         logical pure function rdt_of(rdt, origin) result(yes)
-      !! The recompute_dt to use: the init argument, else the origin's choice.
-            integer, intent(in) :: rdt
-            logical, intent(in) :: origin
-            if (rdt < 0) then
-               yes = origin
-            else
-               yes = (rdt == 1)
-            end if
-         end function rdt_of
-
-         subroutine lin_step(kind, wav, advW)
-      !! One linear 2Dh step: axisymmetric at alpha = wav, or planar at
-      !! betaz = wav.
-            integer, intent(in) :: kind
-            real(dp), intent(in) :: wav
-            logical, intent(in) :: advW
-            if (kind == STEP_AXISYM) then
-               call nek_advance_2Dh_axisym(wav)
-            else
-               call nek_advance_2Dh_planar(wav, advW)
-            end if
-         end subroutine lin_step
-
-         subroutine run_real(vec_in, vec_out, kind, wav, advW)
-      !! nsteps linear steps from time = 0, vec_in -> vec_out, with restart
-      !! fields when the vectors carry them.
-            type(nek_dvector), intent(in) :: vec_in
-            type(nek_dvector), intent(inout) :: vec_out
-            integer, intent(in) :: kind
-            real(dp), intent(in) :: wav
-            logical, intent(in) :: advW
-            type(nek_dvector), allocatable :: vrst
-            integer :: nrst, itmp
-            real(dp) :: rtmp
-            nrst = abs(param(27)) - 1
-            call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
-            time = 0.0_dp
-            do istep = 1, nsteps
-               call lin_step(kind, wav, advW)
-               if (istep <= nrst .and. vec_in%has_rst_fields()) then
-                  allocate (vrst); call vrst%init()
-                  call vec_in%get_rst(vrst, istep)
-                  call vec2nek(vxp, vyp, vzp, prp, tp, vrst)
-                  call vrst%free(); deallocate (vrst)
-               end if
-            end do
-            call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
-      ! restart fields: nrst extra steps after tau, stored in vec_out
-            if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
-            call begin_extra_steps(nrst, itmp, rtmp)
-            allocate (vrst); call vrst%init()
-            do istep = nsteps + 1, nsteps + nrst
-               call lin_step(kind, wav, advW)
-               call nek2vec(vrst, vxp, vyp, vzp, prp, tp)
-               call vec_out%save_rst(vrst, istep - nsteps)
-            end do
-            call vrst%free(); deallocate (vrst)
-            call end_extra_steps(itmp, rtmp)
-         end subroutine run_real
-
-         subroutine run_complex(vec_in, vec_out, kind, wav, advW, zero_pr)
-      !! As run_real, on the Re and Im slots. zero_pr: prp is zeroed at the
-      !! start and at the end (the origin's helix operator).
-            type(nek_zvector), intent(in) :: vec_in
-            type(nek_zvector), intent(inout) :: vec_out
-            integer, intent(in) :: kind
-            real(dp), intent(in) :: wav
-            logical, intent(in) :: advW, zero_pr
-            type(nek_zvector), allocatable :: vrst
-            integer :: nrst, itmp
-            real(dp) :: rtmp
-            nrst = abs(param(27)) - 1
-            call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
-            if (zero_pr) call rzero(prp, lp*lpert)
-            time = 0.0_dp
-            do istep = 1, nsteps
-               call lin_step(kind, wav, advW)
-               if (istep <= nrst .and. vec_in%has_rst_fields()) then
-                  allocate (vrst); call vrst%init()
-                  call vec_in%get_rst(vrst, istep)
-                  call vec2nek(vxp, vyp, vzp, prp, tp, vrst)
-                  call vrst%free(); deallocate (vrst)
-               end if
-            end do
-      ! restart fields first: the extra steps continue from the state at tau
-            if (nrst >= 1 .and. vec_out%has_rst_storage()) then
-               allocate (vrst); call vrst%init()
-               call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)   ! the state at tau
-               call begin_extra_steps(nrst, itmp, rtmp)
-               do istep = nsteps + 1, nsteps + nrst
-                  call lin_step(kind, wav, advW)
-                  call nek2vec(vrst, vxp, vyp, vzp, prp, tp)
-                  call vec_out%save_rst(vrst, istep - nsteps)
-               end do
-               call end_extra_steps(itmp, rtmp)
-               call vec2nek(vxp, vyp, vzp, prp, tp, vec_out)   ! back to the state at tau
-               call vrst%free(); deallocate (vrst)
-            end if
-            if (zero_pr) call rzero(prp, lp*lpert)
-            call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
-         end subroutine run_complex
-
-         subroutine begin_extra_steps(nrst, itmp, rtmp)
-      !! Extend the run by nrst steps at the same dt (core exptA_compute_rst).
+         subroutine begin_extra_steps(nrst, itmp, rtmp, proc)
+      !! Extend the run by nrst steps at the same dt (as core exptA_compute_rst).
+      !! We don't need to reset the end time but we do it to get a clean logfile.
             integer, intent(in) :: nrst
             integer, intent(out) :: itmp
             real(dp), intent(out) :: rtmp
+            character(len=*), intent(in) :: proc
+            character(len=128) :: msg
+            write (msg, '(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
+            call nek_log_message(msg, this_module, proc)
             itmp = nsteps
             rtmp = time
             call setup_linear_solver(endtime      = time + nrst*dt,
@@ -408,6 +535,7 @@
          end subroutine begin_extra_steps
 
          subroutine end_extra_steps(itmp, rtmp)
+      !! Reset iteration count and time.
             integer, intent(in) :: itmp
             real(dp), intent(in) :: rtmp
             istep = itmp
@@ -417,21 +545,28 @@
      &                               silent       = .true.)
          end subroutine end_extra_steps
 
+         subroutine zero_pressure(vec)
+      !! Pressure of a complex vector to zero (helix operator: the pressure is
+      !! not propagated).
+            type(nek_zvector), intent(inout) :: vec
+            vec%re%pr = 0.0_dp
+            vec%im%pr = 0.0_dp
+         end subroutine zero_pressure
+
          subroutine check_baseflow(bf, tau, caller)
             type(nek_dvector), intent(in) :: bf
             real(dp), intent(in) :: tau
             character(len=*), intent(in) :: caller
-            if (.not. allocated(bf%vx)) call nek_stop_error('Set op%baseflow (an initialised '//
-     &         'nek_dvector) before init().', this_module, caller)
-            if (tau <= 0.0_dp) call nek_stop_error('Set op%tau > 0 before init().', this_module, caller)
+            if (.not. allocated(bf%vx)) call nek_stop_error('No base flow: pass init(bf) or set '//
+     &         'op%baseflow (an initialised nek_dvector) before init.', this_module, caller)
+            if (tau <= 0.0_dp) call nek_stop_error('Set op%tau > 0 before init.', this_module, caller)
          end subroutine check_baseflow
 
-         logical function check_W(if_advW_in, betaz) result(if_advW)
-      !! Whether the spanwise advection by the base-flow W is on; stops if it was
-      !! requested on a zero W, warns if W is non-zero and it was not requested.
-      !! Re-evaluated at every call (after each reset of the base flow).
+         logical function check_W(if_advW_in) result(if_advW)
+      !! Whether the spanwise advection by the base-flow W (in t) is on; stops
+      !! if it was requested on a zero W, warns if W is non-zero and it was not
+      !! requested. Evaluated on the base flow in place (after vec2nek).
             logical, intent(in) :: if_advW_in
-            real(dp), intent(in) :: betaz
             character(len=*), parameter :: this_procedure = 'check_W'
             real(dp) :: wmax
             real(dp), external :: glamax
@@ -445,5 +580,11 @@
      &            this_module, this_procedure)
             end if
          end function check_W
+
+         integer pure function src_W(if_advW_in) result(src)
+      !! Source tag of the W-advection switch: set by the user if on.
+            logical, intent(in) :: if_advW_in
+            src = merge(SRC_USR, SRC_DEFAULT, if_advW_in)
+         end function src_W
 
       end submodule exponential_propagator_2Dh
