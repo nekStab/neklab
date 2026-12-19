@@ -5,12 +5,15 @@
    ./neklabTests.py --levels unit --nprocs 4       run the unit tests
    ./neklabTests.py -k Cylinder                    only tests whose name contains "Cylinder"
    ./neklabTests.py --levels full --update-references   (trusted version only)
+   ./neklabTests.py -q                              less output: no parameter lists
+   ./neklabTests.py -v                              also the makeneklab and nek5000 output
 
 Levels: unit (suites/unit/, one file per case), fast and full (both from
 suites/regression/: every Analysis gives a fast and a full test).
 Each test runs in a copy of its case under test/scratch/; the copies are
 deleted when every test passed (keep them with --keep-scratch).
 The exit code is 0 only if every selected test passed.
+The selected tests are listed before the run starts (as with --list).
 
 The compiler is chosen by app/makeneklab, not by this script.
 """
@@ -59,6 +62,13 @@ def find_tests(levels, patterns):
    return sorted(tests, key=lambda t: (getattr(t[0], "depth", 0), order.get(t[0].level, 9)))
 
 
+def print_tests(tests):
+   """One line per test: level, Class.method, and why it is skipped if it is."""
+   for cls, method in tests:
+      skip = getattr(getattr(cls, method), "__unittest_skip_why__", "")
+      print(f"{cls.level:5}  {cls.__name__}.{method}" + (f"   [skipped: {skip}]" if skip else ""))
+
+
 def nothing_selected(levels, patterns):
    where = ", ".join(sorted({SUITES[l].replace(".", "/") + "/" for l in levels}))
    msg = f"No test selected (levels {','.join(levels)}; looked in {where})."
@@ -90,7 +100,12 @@ def main():
    p.add_argument("--keep-scratch", action="store_true", help="keep the scratch copies")
    p.add_argument("--params", choices=("all", "changed"), default="all",
                   help="parameters listed before each build: all, or only those that differ from the case folder [all]")
-   p.add_argument("-v", "--verbose", action="store_true", help="also echo the full makeneklab and nek5000 output")
+   out = p.add_mutually_exclusive_group()
+   out.add_argument("-q", "--quiet", action="store_true",
+                    help="less output: no parameter lists, values or file copies; "
+                         "the steps, the checks and the result of each test stay")
+   out.add_argument("-v", "--verbose", action="store_true",
+                    help="also echo the full makeneklab and nek5000 output")
    args = p.parse_args()
 
    levels = [l.strip() for l in args.levels.split(",")]
@@ -102,9 +117,7 @@ def main():
 
    tests = find_tests(levels, args.patterns)
    if args.list:
-      for cls, method in tests:
-         skip = getattr(getattr(cls, method), "__unittest_skip_why__", "")
-         print(f"{cls.level:5}  {cls.__name__}.{method}" + (f"   [skipped: {skip}]" if skip else ""))
+      print_tests(tests)
       if not tests:
          print(nothing_selected(levels, args.patterns))
       return 0
@@ -113,12 +126,17 @@ def main():
    if "NEKLAB_SOURCE_ROOT" not in os.environ:
       sys.exit("Set NEKLAB_SOURCE_ROOT (and NEK_SOURCE_ROOT if Nek5000 is not in neklab/Nek5000).")
 
+   print(f"{len(tests)} test(s) to run:")
+   print_tests(tests)
+   print(flush=True)
+
    scratch = HERE / "scratch"
    os.environ.update(
       NPROCS=str(args.nprocs),
       MPIEXEC=args.mpiexec,
       SCRATCH_ROOT=str(scratch),
       VERBOSE_TESTS="true" if args.verbose else "false",
+      QUIET_TESTS="true" if args.quiet else "false",
       PARAMS=args.params,
       UPDATE_REFERENCES="true" if args.update_references else "false",
    )

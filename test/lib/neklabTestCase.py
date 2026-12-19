@@ -47,8 +47,19 @@ def status(ok):
    return f"{GREEN}PASSED{RESET}" if ok else f"{RED}FAILED{RESET}"
 
 
+# Narration left out with --quiet (QUIET_TESTS=true): details of the set up.
+# The steps that are kept: build, run, checks, refs, result.
+QUIET_STEPS = ("case", "input", "genmap", "params", "results")
+
+
+def quiet():
+   return os.environ.get("QUIET_TESTS") == "true"
+
+
 def say(step, message=""):
    """One line of the runner's narration: '[step]    message'."""
+   if quiet() and step in QUIET_STEPS:
+      return
    print(f"  {'[' + step + ']':10} {message}", flush=True)
 
 
@@ -132,6 +143,8 @@ class NeklabTestCase(unittest.TestCase):
       With PARAMS=changed (runner option --params changed) only the changed
       values are listed.
       """
+      if quiet():
+         return
       only_changed = os.environ.get("PARAMS") == "changed"
       say("params", f"* = differs from file in {self.case_dir}/*  (value there in brackets)")
 
@@ -238,7 +251,7 @@ class NeklabTestCase(unittest.TestCase):
          if reached:
             say("checks", f'driver reached "{completed}"')
 
-      if results:
+      if results and not quiet():
          say("results", f"{len(results)} values (written to measured_values.json):")
          for key, value in results.items():
             shown = f"{value: .5e}" if isinstance(value, float) else value
