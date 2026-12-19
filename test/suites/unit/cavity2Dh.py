@@ -2,9 +2,7 @@
 
    cavity_planar/   on BF.fld   exptA_2Dh_planar_linop (beta /= 0): linearity, adjoint
 
-Each folder has its own cav2Dh.usr with the checks written in userchk; the
-mesh, the fields and neklab_test_helpers.f are symlinks to test/common/
-(LINKS.txt), and neklab.opts lists the 2Dh package.
+Each folder has its own cav2Dh.usr with the checks written in userchk.
 """
 from lib.neklabUnit import UnitTest, linop
 
@@ -19,7 +17,7 @@ class Cavity2DhUnitTest(UnitTest):
 
 class CavityPlanar(Cavity2DhUnitTest):
    """Planar 2Dh propagator (complex, betaz = -6.96, W advection), on BF.fld."""
-   folder = "cavity_planar"
+   folder = "2Dh_cavity_planar"
    checks = [
       *linop("exptA_2Dh_planar_linop.axioms"),
    ]

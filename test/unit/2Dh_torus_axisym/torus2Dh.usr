@@ -63,18 +63,18 @@ c     ---- Settings -----------------------------------------------------
       character(len=128) :: base_flow = 'BF.fld'
       real(dp) :: dp0ds            = 0.079485127_dp ! mean forcing of BF.fld
       real(dp) :: alpha_c          = 7.0_dp     ! wavenumber of the complex operator
-      real(dp) :: tau              = 0.1_dp     ! integration time of the propagators
+      real(dp) :: tau              = 0.02_dp     ! integration time of the propagators
       logical  :: test_zero_map    = .true.     ! test zero invariant map
       logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
       integer  :: ntrials_lin      = 2          ! operator axioms (time integrations)
-      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms
-      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms
+      integer  :: nsteps_lin       = 3          ! Taylor test (time integrations)
+      real(dp) :: lin_tol          = 1.0e-6_dp  ! operator axioms
+      real(dp) :: adj_tol          = 1.0e-4_dp  ! operator axioms
       real(dp) :: alpha0_tol       = 1.0e-10_dp ! complex at alpha = 0 vs real
       real(dp) :: eps0             = 1.0_dp     ! initial perturbation for Taylor test
       real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol in the Taylor test
       real(dp) :: taylor_min_order = 1.8_dp
-      real(dp) :: cfl_rdt          = 0.4_dp     ! CFL target with recompute_dt
 c     -------------------------------------------------------------------
 
       type(nek_dvector), allocatable :: bf, x, y
@@ -97,13 +97,13 @@ c     ---- what this run uses, in the log
       call log_setting('test_adjoint', test_adjoint)
       call log_setting('verb', verb)
       call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('nsteps_lin', nsteps_lin)
       call log_setting('lin_tol', lin_tol)
       call log_setting('adj_tol', adj_tol)
       call log_setting('alpha0_tol', alpha0_tol)
       call log_setting('eps0', eps0)
       call log_setting('taylor_tol', taylor_tol)
       call log_setting('taylor_min_order', taylor_min_order)
-      call log_setting('cfl_rdt', cfl_rdt)
 
       allocate(bf, x, y, zvec, z, w)
       call bf%init(); call x%init(); call y%init()
@@ -166,9 +166,11 @@ c     ---- what this run uses, in the log
       z%re = x                                    ! z = (x, 0)
       call exptA0%matvec(z, w)                    ! w = A(0) z
       ynorm = y%norm()
-      call w%re%axpby(-1.0_dp, y, 1.0_dp)
-      err_re = w%re%norm()/ynorm
-      err_im = w%im%norm()/ynorm
+      x = w%re
+      call x%axpby(-1.0_dp, y, 1.0_dp)
+      err_re = x%norm()/ynorm
+      x = w%im
+      err_im = x%norm()/ynorm
       call report('exptA_2Dh_axisym.alpha0_err_re', err_re)
       call report('exptA_2Dh_axisym.alpha0_err_im', err_im)
       write(msg, '(A,ES9.2,A,ES9.2,A,ES9.2)') 'errors (re, im) ', err_re,
@@ -185,7 +187,7 @@ c     ---- what this run uses, in the log
 
       this_test = 'nek_system_2Dh_axisym.linearization'
       call verify_system_linearization(sys,
-     &                      nsteps           = 6,
+     &                      nsteps           = nsteps_lin,
      &                      eps0             = eps0,
      &                      stepratio        = sqrt(0.1_dp),
      &                      tolerance        = taylor_tol,

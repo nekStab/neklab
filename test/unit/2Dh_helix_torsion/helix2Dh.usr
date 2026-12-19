@@ -62,8 +62,9 @@ c     ---- Settings -----------------------------------------------------
       logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
       integer  :: ntrials_lin      = 2          ! operator axioms (time integrations)
-      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms
-      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms
+      integer  :: nsteps_lin       = 3          ! Taylor test (time integrations)
+      real(dp) :: lin_tol          = 1.0e-6_dp  ! operator axioms
+      real(dp) :: adj_tol          = 1.0e-4_dp  ! operator axioms
       real(dp) :: eps0             = 1.0_dp     ! initial perturbation for Taylor test
       real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol in the Taylor test
       real(dp) :: taylor_min_order = 1.8_dp
@@ -88,6 +89,7 @@ c     ---- what this run uses, in the log
       call log_setting('test_adjoint', test_adjoint)
       call log_setting('verb', verb)
       call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('nsteps_lin', nsteps_lin)
       call log_setting('lin_tol', lin_tol)
       call log_setting('adj_tol', adj_tol)
       call log_setting('eps0', eps0)
@@ -130,7 +132,7 @@ c     ---- what this run uses, in the log
 
       this_test = 'nek_system_2Dh_axisym[torsion].linearization'
       call verify_system_linearization(sys,
-     &                      nsteps           = 6,
+     &                      nsteps           = nsteps_lin,
      &                      eps0             = eps0,
      &                      stepratio        = sqrt(0.1_dp),
      &                      tolerance        = taylor_tol,

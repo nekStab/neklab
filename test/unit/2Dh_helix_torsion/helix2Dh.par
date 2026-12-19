@@ -8,7 +8,7 @@ endTime = 1.0
 dt = 0
 timeStepper = bdf3
 variableDt = no
-targetCFL = 0.45
+targetCFL = 0.5
 
 writeControl = runTime
 writeInterval = 5.

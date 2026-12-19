@@ -15,14 +15,6 @@ writeInterval = 10.
 writeDoublePrecision = yes
 dealiasing = yes
 
-#filtering = explicit
-#filterweight = 0.01
-#filtercutoffratio = 0.84
-
-#filtering = hpfrt
-#filterModes = 2
-#filterWeight = 5.0
-
 [PROBLEMTYPE]
 equation = incompNS
 axiSymmetry = yes

@@ -74,8 +74,8 @@ c     ---- Settings -----------------------------------------------------
       logical  :: test_adjoint     = .true.     ! test adjoint compatibility
       logical  :: verb             = .true.     ! verbose output
       integer  :: ntrials_lin      = 1          ! operator axioms (one period each)
-      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms
-      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms
+      real(dp) :: lin_tol          = 1.0e-6_dp  ! operator axioms
+      real(dp) :: adj_tol          = 1.0e-4_dp  ! operator axioms
       real(dp) :: orbit_tol        = 1.0e-5_dp  ! recorded vs files (single-precision files: ~1e-7)
       integer  :: fourier_kmax     = 32         ! Fourier storage: harmonics
       real(dp) :: fourier_tol      = 1.0e-10_dp ! Fourier storage: truncation (energy)

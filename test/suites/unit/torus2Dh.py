@@ -1,17 +1,15 @@
 """Unit tests of the 2Dh package on the torus (axisymmetric 2Dh, no torsion).
 
-   torus_axisym/    on BF.fld          real and complex propagators, alpha = 0
-                                       cross-check, steady system + Jacobian,
-                                       option recompute_dt
-   torus_orbit/     on the old orbit   pulsatile system + Jacobian (adjoint),
-                                       Floquet operator, orbit files, Fourier
-                                       storage of the orbit
-   torus_restart/   on BF.fld          restart fields of the propagators
+   2Dh_torus_axisym/    on BF.fld          real and complex propagators, alpha = 0
+                                           cross-check, steady system + Jacobian,
+                                           option recompute_dt
+   2Dh_torus_orbit/     on the old orbit   pulsatile system + Jacobian (adjoint),
+                                           Floquet operator, orbit files, Fourier
+                                           storage of the orbit
+   2Dh_torus_restart/   on BF.fld          restart fields of the propagators
 
 All in one lpert = 2 build: the real operator and the alpha = 0 Jacobians
-run slot 2 as a decoupled copy. The mesh, the fields and
-neklab_test_helpers.f are symlinks to test/common/ (LINKS.txt), and
-neklab.opts lists the 2Dh package.
+run slot 2 as a decoupled copy.
 """
 from lib.neklabUnit import UnitTest, linop
 
@@ -25,9 +23,9 @@ class Torus2DhUnitTest(UnitTest):
    par = {"GENERAL": {"endTime": 0.1}}        # T of the steady map
 
 
-class TorusAxisym(Torus2DhUnitTest):
+class Torus2DhAxisym(Torus2DhUnitTest):
    """Axisymmetric propagators and the steady system, on the steady BF.fld."""
-   folder = "torus_axisym"
+   folder = "2Dh_torus_axisym"
    checks = [
       *linop("exptA_2Dh_axisym_linop_real.axioms"),
       *linop("exptA_2Dh_axisym_linop.axioms"),
@@ -38,13 +36,13 @@ class TorusAxisym(Torus2DhUnitTest):
    ]
 
 
-class TorusOrbit(Torus2DhUnitTest):
+class Torus2DhOrbit(Torus2DhUnitTest):
    """Pulsatile system and Floquet operator, on the old orbit BF.fld.
 
    One residual evaluation or matvec is one forcing period: each check
    integrates several periods.
    """
-   folder = "torus_orbit"
+   folder = "2Dh_torus_orbit"
    checks = [
       "nek_system_upo_2Dh.linearization",
       *linop("nek_system_upo_2Dh%jacobian.axioms"),
@@ -57,13 +55,13 @@ class TorusOrbit(Torus2DhUnitTest):
    ]
 
 
-class TorusRestart(Torus2DhUnitTest):
+class Torus2DhRestart(Torus2DhUnitTest):
    """Restart fields of the 2Dh propagators (as CylinderRestartStorage).
 
    n matvecs over T/n against one integration over T, at the same dt. dt0
    (setting) must meet the CFL target on BF.fld.
    """
-   folder = "torus_restart"
+   folder = "2Dh_torus_restart"
    par = {
       "GENERAL":  {"endTime": 1.0},
       "PRESSURE": {"residualProj": "yes"},
