@@ -57,7 +57,7 @@ c-----------------------------------------------------------------------
 c     ---- Settings -----------------------------------------------------
       logical  :: if_load_BF   = .true.         ! full: .false. (useric)
       real(dp) :: noise_level  = 1.0e-7_dp      ! full: 0
-      integer  :: n_warm       = 1              ! full: 10
+      integer  :: n_warm       = 1              ! full: 50
       real(dp) :: dp0ds        = 0.079485127_dp ! initial forcing
       real(dp) :: Q_target     = 1.0_dp
       real(dp) :: tol          = 1.0e-8_dp
@@ -130,8 +130,7 @@ c     -------------------------------------------------------------------
          call report('newton_residual_evals', real(sys%get_eval_counter(), dp))
          err = abs(Q - Q_target)/abs(Q_target)
          write(msg, '(A,ES9.2,A,ES9.2)') '|Q - Q_target|/Q_target ', err, ' > ', flow_tol
-         call check('newton_2Dh.flowrate_reached', err <= flow_tol, tol=flow_tol,
-     &              info=msg)
+         call check('newton_2Dh.flowrate_reached', err <= flow_tol, tol=flow_tol, info=msg)
 
          ! error against the reference base flow
          inquire(file='ref_BF.fld', exist=have_ref)
@@ -172,16 +171,22 @@ c-------------------------------------------------------------------------------
       end
 c-----------------------------------------------------------------------
       subroutine useric(i,j,k,eg)
+      use neklab_t2Dh, only: t2Dh
       implicit none
       include 'SIZE'
       include 'TOTAL'
       include 'NEKUSE'
       integer i,j,k,eg
+      real :: a, zz, rr, r2
         if (JP.eq.0) then ! velocity
+            a  = t2Dh%get_radius()
+            zz = x - t2Dh%get_axial_centre()
+            rr = y - t2Dh%get_curv_radius()
+            r2 = (zz**2 + rr**2)/a**2
             ux = 0.0d0
             uy = 0.0d0
             uz = 0.0d0
-            temp=1.0d0
+            temp = 2.0d0*max(1.0d0 - r2, 0.0d0)
          else             ! perturbation
             ux = 0.0d0
             uy = 0.0d0

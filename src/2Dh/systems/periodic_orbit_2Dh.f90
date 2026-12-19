@@ -77,7 +77,8 @@
          character(len=*), parameter :: this_procedure = 'init_nek_system_upo_2Dh'
          character(len=128) :: msg
          associate (opts => self%opts, m => this_module, p => this_procedure)
-            call set_option('CFL limit', opts%cfl_limit, cfl_2Dh_system_default, SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
             call set_option('newton_tol_factor', opts%newton_tol_factor, newton_tol_factor_2Dh_default, SRC_DEFAULT, m, p, newton_tol_factor)
       ! storage of the orbit (the mode goes back to BF_SNAPSHOT when omitted)
             call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)

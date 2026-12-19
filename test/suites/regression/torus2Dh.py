@@ -2,14 +2,14 @@
 
 One case folder per analysis, each with its own torus2Dh.usr:
 
-   test/regression/torus_steady_newton/     NewtonFp    Newton for the steady flow
-   test/regression/torus_steady_stability/  Eigs        direct + adjoint eigenpairs of it
-                                                        ('ON ' on the symmetry plane)
-   test/regression/torus_periodic_newton/   NewtonUpo   Newton for the pulsatile orbit,
-                                                        then tfft_f2d
-                                            NewtonUpoFourier  the same, Fourier storage
-   test/regression/torus_floquet/           Floquet     Floquet modes of the orbit
-                                                        (orbit files of NewtonUpo)
+   test/regression/2Dh_torus_steady_newton/     NewtonFp    Newton for the steady flow
+   test/regression/2Dh_torus_steady_stability/  Eigs        direct + adjoint eigenpairs of it
+                                                            ('ON ' on the symmetry plane)
+   test/regression/2Dh_torus_periodic_newton/   NewtonUpo   Newton for the pulsatile orbit,
+                                                            then tfft_f2d
+                                                NewtonUpoFourier  the same, Fourier storage
+   test/regression/2Dh_torus_floquet/           Floquet     Floquet modes of the orbit
+                                                            (orbit files of NewtonUpo)
 
 Each Analysis below becomes Torus2Dh<name>Fast and Torus2Dh<name>Full.
 """
@@ -46,7 +46,7 @@ def orbit_inputs(names):
 
 # --- steady flow ------------------------------------------------------------------
 NEWTON_FP = Analysis(
-   case=Case(folder="regression/torus_steady_newton", name="torus2Dh"),
+   case=Case(folder="regression/2Dh_torus_steady_newton", name="torus2Dh"),
    name="NewtonFp",
    reference=NEWTON_FP_REF,
    reference_fields={"ref_BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
@@ -62,7 +62,7 @@ NEWTON_FP = Analysis(
    ),
    full=dict(
       size=SIZE_REAL,
-      settings={"if_load_BF": False, "noise_level": 0.0, "n_warm": 10},   # useric
+      settings={"if_load_BF": False, "noise_level": 0.0, "n_warm": 200},   # useric
    ),
 )
 
@@ -71,7 +71,7 @@ NEWTON_FP = Analysis(
 NEV = 2                    # modes computed by the full test
 
 EIGS = Analysis(
-   case=Case(folder="regression/torus_steady_stability", name="torus2Dh"),
+   case=Case(folder="regression/2Dh_torus_steady_stability", name="torus2Dh"),
    name="Eigs",
    reference=EIGS_REF,
    needs=(NEWTON_FP,),
@@ -108,7 +108,7 @@ UPO_FAST_INPUTS = {"UPO.fld": f"{NEWTON_UPO_REF}/UPO_ref.fld",
                    **orbit_inputs(["nref.t2Dh"])}
 
 NEWTON_UPO = Analysis(
-   case=Case(folder="regression/torus_periodic_newton", name="torus2Dh"),
+   case=Case(folder="regression/2Dh_torus_periodic_newton", name="torus2Dh"),
    name="NewtonUpo",
    reference=NEWTON_UPO_REF,
    saves_fields={"BFPtorus2Dh0.f00001": "UPO_ref.fld", **orbit_files()},
@@ -133,7 +133,7 @@ NEWTON_UPO = Analysis(
 # must converge to the orbit of NewtonUpo: those reference fields are its
 # field_errors reference (the gauge fixes the time origin).
 NEWTON_UPO_FOURIER = Analysis(
-   case=Case(folder="regression/torus_periodic_newton", name="torus2Dh"),
+   case=Case(folder="regression/2Dh_torus_periodic_newton", name="torus2Dh"),
    name="NewtonUpoFourier",
    reference="torus2Dh/newton_upo_fourier",
    needs=(NEWTON_UPO,),
@@ -165,7 +165,7 @@ def multipliers(nev, tol):
 
 
 FLOQUET = Analysis(
-   case=Case(folder="regression/torus_floquet", name="torus2Dh"),
+   case=Case(folder="regression/2Dh_torus_floquet", name="torus2Dh"),
    name="Floquet",
    reference=FLOQUET_REF,
    needs=(NEWTON_UPO,),

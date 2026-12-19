@@ -22,9 +22,10 @@
          module procedure init_nek_system_2Dh_axisym
          character(len=*), parameter :: this_procedure = 'init_nek_system_2Dh_axisym'
          associate (opts => self%opts, m => this_module, p => this_procedure)
-            call set_option('CFL limit', opts%cfl_limit, cfl_2Dh_system_default, SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+            call set_option('CFL limit', opts%cfl_limit, param(26), SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
+            param(26) = opts%cfl_limit
             call set_option('newton_tol_factor', opts%newton_tol_factor, newton_tol_factor_2Dh_default, SRC_DEFAULT, m, p, newton_tol_factor)
-            call set_option('recompute_dt', opts%recompute_dt, .false., SRC_DEFAULT, m, p, recompute_dt)
+            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
             opts%is_set = .true.
          end associate
          end procedure init_nek_system_2Dh_axisym
