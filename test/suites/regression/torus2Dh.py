@@ -62,7 +62,7 @@ NEWTON_FP = Analysis(
    ),
    full=dict(
       size=SIZE_REAL,
-      settings={"if_load_BF": False, "noise_level": 0.0, "n_warm": 200},   # useric
+      settings={"if_load_BF": False, "if_fshift": True, "noise_level": 0.0, "n_warm": 600},   # useric
    ),
 )
 

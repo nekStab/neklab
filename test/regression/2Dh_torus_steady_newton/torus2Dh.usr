@@ -56,9 +56,11 @@ c-----------------------------------------------------------------------
 
 c     ---- Settings -----------------------------------------------------
       logical  :: if_load_BF   = .true.         ! full: .false. (useric)
+      logical  :: if_fshift    = .false.        ! full: .true.
+      real(dp) :: fshift_amp   = 1.0e-4_dp
       real(dp) :: noise_level  = 1.0e-7_dp      ! full: 0
-      integer  :: n_warm       = 1              ! full: 50
-      real(dp) :: dp0ds        = 0.079485127_dp ! initial forcing
+      integer  :: n_warm       = 1              ! full: 600
+      real(dp) :: dp0ds        = 0.079562165_dp ! streamwise forcing
       real(dp) :: Q_target     = 1.0_dp
       real(dp) :: tol          = 1.0e-8_dp
       real(dp) :: rtol_Q       = 1.0e-6_dp
@@ -70,7 +72,7 @@ c     -------------------------------------------------------------------
       type(nek_system_2Dh_axisym), allocatable :: sys
       ! State vectors
       type(nek_dvector), allocatable :: bf, eps
-      real(dp) :: dpds, Q, err, refnorm
+      real(dp) :: dpds, Q, err, refnorm, enorm
       integer :: i
       logical :: have_ref
       character(len=128) :: msg
@@ -97,6 +99,9 @@ c     -------------------------------------------------------------------
          if (if_load_BF) call load_fld('BF.fld')
          call nek2vec(bf, vx, vy, vz, pr, t)
 
+         ! shift forcing for the full run to challenge the Newton solver
+         if (if_fshift) dp0ds = dp0ds + fshift_amp
+
          ! add a bit of noise to challenge the Newton solver
          if (noise_level > 0.0_dp) then
             call eps%rand()
@@ -110,12 +115,14 @@ c     -------------------------------------------------------------------
 
          ! bring the initial condition closer to a solution of Navier-Stokes
          call t2Dh%init_flow([dp0ds])
-         do i = 1, n_warm
+         warmup: do i = 1, n_warm
             call sys%response(bf, eps, tol)
             call bf%axpby(1.0_dp, eps, 1.0_dp)
-            write(msg, '(A,I0,A,E16.7)') 'warm-up ', i, ': |F| = ', eps%norm()
+            enorm = eps%norm()
+            write(msg, '(A,I0,A,E16.7)') 'warm-up ', i, ': |F| = ', enorm
             call nek_log_message(msg, 'main')
-         end do
+            if (enorm < tol) exit warmup
+         end do warmup
 
          ! newton iteration
          dpds = dp0ds
