@@ -60,6 +60,9 @@ c-----------------------------------------------------------------------
       include "SIZE"
       include "TOTAL"
 
+      real ri,ro,omi,omo
+      common /tcpar/ ri,ro,omi,omo
+
 c     ---- Settings -----------------------------------------------------
       integer  :: kdim     = 128
       integer  :: nev      = 1          ! full: 2
@@ -76,7 +79,8 @@ c     -------------------------------------------------------------------
       complex(dp), allocatable :: eigvals(:)
       real(dp), allocatable :: residuals(:)
       complex(dp) :: lambda1(2)
-      integer :: info, imode
+      real(dp) :: a, b, unorm
+      integer :: e, info, imode
       logical :: if_adjoint, have_re, have_im
       character(len=3) :: file_prefix
       character(len=128) :: fre, fim, msg
@@ -85,7 +89,7 @@ c     -------------------------------------------------------------------
          call log_section('eigs test settings (Taylor-Couette, 2Dh)')
          call log_setting('kdim', kdim)
          call log_setting('nev', nev)
-         call log_setting('use_IG', use_IG)
+         call log_setting('load_x0', load_x0)
          call log_setting('alphas', alphas)
          call log_setting('tau', tau)
          call log_setting('conj_tol', conj_tol)
@@ -97,15 +101,21 @@ c     -------------------------------------------------------------------
          ! set up timers (Lightkrylov + neklab)
          call neklab_initialize_timers(if_csv_out = .true.)
 
-         ! Load baseflow
-         call load_dvec('BF.fld', bf)
+         ! analytical circular Couette flow: u_theta = a r + b/r
+         a = (omo*ro**2 - omi*ri**2)/(ro**2 - ri**2)
+         b = (omi - omo)*ri**2*ro**2/(ro**2 - ri**2)
+         call bf%zero()
+         do e = 1, nelv
+            bf%theta(:,:,:,e,1) = a*ym1(:,:,:,e) + b/ym1(:,:,:,e)
+         end do
+         unorm = bf%norm()
 
          ! Exponential propagator.
          allocate(exptA)
          exptA%tau      = tau
          exptA%alpha    = alphas
          exptA%baseflow = bf
-         call exptA%init(cfl_limit = cfl_limit_2Dh)
+         call exptA%init()
 
          do imode = 1, 2
             if_adjoint = (imode == 2)

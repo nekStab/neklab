@@ -71,11 +71,11 @@ EIGS = Analysis(
    field_errors={"dir_mode_amp_err": 1e-6, "adj_mode_amp_err": 1e-6},
    full=dict(
       size=SIZE_COMPLEX,
-      settings={"nev": NEV, "use_IG": False},
+      settings={"nev": NEV, "load_x0": False},
    ),
    fast=dict(
       size=SIZE_COMPLEX,
-      settings={"nev": 1, "use_IG": True},
+      settings={"nev": 1, "load_x0": True},
       inputs=mode1_inputs(EIGS_REF),
       compare=eigenvalues(1, tol=1e-6),          # x tol_factor (10)
    ),
