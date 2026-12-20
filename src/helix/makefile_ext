@@ -1,0 +1,22 @@
+# Make rules of the torus package.
+#
+# makeneklab appends "include <this directory>/makefile_ext" to the case's
+# makefile_usr.inc only when the case enables the package (neklab.ext: torus).
+# Core makefile_neklab knows nothing about these files. Objects and build order:
+# neklab_ext.
+#
+# Self-locating: P2DH is the directory of this file. This line must stay first.
+P2DH := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
+
+# Prerequisites are the modules each file uses (package and core). The build
+# is make -j1 in neklab_ext order; the prerequisites make a change in a
+# module recompile the files that use it. A submodule always lists its
+# parent (it needs the parent's .smod).
+
+# --- t2Dh/
+$(OBJDIR/neklab_t2Dh.o	:$(P2DH)/t2Dh/neklab_t2Dh.f90 $(OBJDIR)/neklab_2Dh_torsion.o $(OBJDIR)/neklab_nek_forcing.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_flowrate.o	:$(P2DH)/t2Dh/t2Dh_flowrate.f90 $(OBJDIR)/neklab_t2Dh.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_gs.o	:$(P2DH)/t2Dh/t2Dh_gs.f90 $(OBJDIR)/neklab_t2Dh.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_newton_io.o	:$(P2DH)/t2Dh/t2Dh_newton_io.f90 $(OBJDIR)/neklab_t2Dh.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_tfft.o	:$(P2DH)/t2Dh/t2Dh_tfft.f90 $(OBJDIR)/neklab_t2Dh.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/t2Dh_orbit.o	:$(P2DH)/t2Dh/t2Dh_orbit.f90 $(OBJDIR)/neklab_trajectory.o $(OBJDIR)/neklab_timing.o	;$(FC) -c $(FL2) $< -o $@

@@ -1,0 +1,12 @@
+# Objects of the torus package, appended to USR after neklab.o, in build order
+# (make -j1): a module after the modules it uses, a submodule after its parent.
+# Each needs its rule in makefile_ext.
+# A case compiles them only with "helix" in its neklab.ext (see app/makeneklab).
+
+# --- t2Dh/: the t2Dh object and its submodules, I/O, Fourier tools
+neklab_t2Dh.o
+t2Dh_flowrate.o
+t2Dh_gs.o
+t2Dh_newton_io.o
+t2Dh_tfft.o
+t2Dh_orbit.o
