@@ -77,10 +77,10 @@
       !! Settings of a 2Dh propagator, set by its init (set_option, logged).
       !! The core nek_linop_settings without the minimal tolerances, which only
       !! the systems use. 0 means "not set yet".
-            real(kind=dp) :: cfl_limit    = 0.0_dp
-            real(kind=dp) :: ptol         = 0.0_dp
-            real(kind=dp) :: vtol         = 0.0_dp
-            real(kind=dp) :: p2v_factor   = 0.0_dp
+            real(dp) :: cfl_limit    = 0.0_dp
+            real(dp) :: ptol         = 0.0_dp
+            real(dp) :: vtol         = 0.0_dp
+            real(dp) :: p2v_factor   = 0.0_dp
             logical       :: recompute_dt = .true.
             logical       :: is_set       = .false.
          end type nek_linop_2Dh_settings
@@ -110,9 +110,9 @@
      &                                                   recompute_dt, silent)
                class(exptA_2Dh_axisym_linop_real), intent(inout) :: self
                type(nek_dvector), optional, intent(in) :: bf
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: ptol
-               real(kind=dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: ptol
+               real(dp), optional, intent(in) :: p2v_factor
                logical, optional, intent(in) :: recompute_dt
                logical, optional, intent(in) :: silent
             end subroutine
@@ -169,9 +169,9 @@
      &                                              recompute_dt, silent)
                class(exptA_2Dh_axisym_linop), intent(inout) :: self
                type(nek_dvector), optional, intent(in) :: bf
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: ptol
-               real(kind=dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: ptol
+               real(dp), optional, intent(in) :: p2v_factor
                logical, optional, intent(in) :: recompute_dt
                logical, optional, intent(in) :: silent
             end subroutine
@@ -228,9 +228,9 @@
      &                                              recompute_dt, silent)
                class(exptA_2Dh_planar_linop), intent(inout) :: self
                type(nek_dvector), optional, intent(in) :: bf
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: ptol
-               real(kind=dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: ptol
+               real(dp), optional, intent(in) :: p2v_factor
                logical, optional, intent(in) :: recompute_dt
                logical, optional, intent(in) :: silent
             end subroutine
@@ -267,14 +267,16 @@
          type, public :: nek_floquet_2Dh_settings
       !! Settings of the Floquet operator, set by its init / attach
       !! (set_option, logged). 0 means "not set yet".
-            real(kind=dp) :: tol           = 0.0_dp
+            real(dp) :: tol           = 0.0_dp
       !! Nek tolerances of the recording pass.
-            real(kind=dp) :: cfl_limit     = 0.0_dp
+            real(dp) :: cfl_limit     = 0.0_dp
       !! CFL target of the recording pass; the replay forces the recorded dt.
+            real(dp) :: period        = 0.0_dp
+      !! Period of the recorded orbit (set by init).
             integer       :: baseflow_mode = 0
             integer       :: fourier_kmax  = 0
-            real(kind=dp) :: fourier_tol   = 0.0_dp
-            real(kind=dp) :: mem_budget_mb = 0.0_dp
+            real(dp) :: fourier_tol   = 0.0_dp
+            real(dp) :: mem_budget_mb = 0.0_dp
             logical       :: is_set        = .false.
          end type nek_floquet_2Dh_settings
 
@@ -301,7 +303,7 @@
  
          interface
       ! floquet_operator_2Dh.f90
-            module subroutine init_floquet_2Dh_axisym(self, bf, tol, cfl_limit, baseflow_mode,
+            module subroutine init_floquet_2Dh_axisym(self, bf, tol, cfl_limit, period, baseflow_mode,
      &                                                fourier_kmax, fourier_tol, mem_budget_mb,
      &                                                silent)
                class(floquet_2Dh_axisym_linop), intent(inout) :: self
@@ -310,7 +312,9 @@
                real(dp), optional, intent(in) :: tol
       !! Nek tolerances of the recording pass. Default: param(22).
                real(dp), optional, intent(in) :: cfl_limit
-      !! CFL target of the recording pass [0.4].
+      !! CFL target of the recording pass.
+               real(dp), optional, intent(in) :: period
+      !! Period of the recorded orbit.
                integer, optional, intent(in) :: baseflow_mode
       !! Storage of the orbit: BF_SNAPSHOT [default] or BF_FOURIER.
                integer, optional, intent(in) :: fourier_kmax

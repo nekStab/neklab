@@ -29,14 +29,8 @@
          use neklab_2Dh_axisym, only: init_2Dh_axisym, enable_axisym_curvature_terms
          use neklab_2Dh_torsion, only: set_torsion_2Dh
          use neklab_2Dh_stepper
-         use neklab_t2Dh, only: nek_t2Dh, t2Dh, kmax_t2Dh, lfc, lmfc, t2Dh_fourier_convention
          use neklab_2Dh_linops
          use neklab_2Dh_systems
-         use t2Dh_orbit, only: t2Dh_orbit_trajectory, t2Dh_orbit_write, t2Dh_read_sidecar,
-     &                         t2Dh_orbit_base
-         use t2Dh_tfft_run, only: tfft_f2d, tfft_p2d, tfft_baseflow, tfft_perturbation
-         use neklab_2Dh_analysis, only: steady_flowrate_newton, unsteady_flowrate_newton,
-     &                                  warmup_2Dh, shift_mflow_phase_upo
          implicit none
 
          private
@@ -61,10 +55,6 @@
          public :: exptA_2Dh_axisym_linop_real
          public :: floquet_2Dh_axisym_linop
 
-      ! Torus / helix application
-         public :: nek_t2Dh, t2Dh
-         public :: kmax_t2Dh, lfc, lmfc, t2Dh_fourier_convention
-
       ! Timing of the 2Dh solver and drivers
          public :: neklab_initialize_timers, neklab_finalize_timers
          public :: neklab_reset_timers, neklab_enumerate_timers
@@ -76,19 +66,5 @@
          public :: nek_system_2Dh_axisym, nek_jacobian_2Dh_axisym
          public :: nek_system_upo_2Dh, nek_jacobian_upo_2Dh
          public :: upo_2Dh_nsteps_min
-
-      ! Flow-rate Newton and helpers
-         public :: steady_flowrate_newton
-         public :: shift_mflow_phase_upo
-         public :: unsteady_flowrate_newton
-         public :: warmup_2Dh
-
-      ! Orbit files (write, read back as a replayable trajectory, sidecar)
-         public :: t2Dh_orbit_trajectory, t2Dh_orbit_write, t2Dh_read_sidecar
-         public :: t2Dh_orbit_base
-
-      ! 2Dh temporal Fourier series (postprocessing)
-         public :: tfft_f2d, tfft_p2d
-         public :: tfft_baseflow, tfft_perturbation
 
       end module neklab_2Dh

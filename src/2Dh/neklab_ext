@@ -14,14 +14,6 @@ neklab_2Dh_torsion.o
 neklab_2Dh_axisym.o
 neklab_2Dh_stepper.o
 
-# --- torus_2Dh/: the t2Dh object and its submodules, I/O, Fourier tools
-neklab_t2Dh.o
-t2Dh_flowrate.o
-t2Dh_gs.o
-t2Dh_newton_io.o
-t2Dh_tfft.o
-t2Dh_orbit.o
-
 # --- linops/: parent, then submodules
 neklab_2Dh_linops.o
 exponential_propagator_2Dh.o
@@ -31,10 +23,6 @@ floquet_operator_2Dh.o
 neklab_2Dh_systems.o
 fixed_point_2Dh_axisym.o
 periodic_orbit_2Dh.o
-
-# --- drivers and post-processing
-t2Dh_tfft_run.o
-neklab_2Dh_analysis.o
 
 # --- public interface, always last
 neklab_2Dh.o

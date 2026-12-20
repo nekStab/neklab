@@ -74,7 +74,7 @@ c-----------------------------------------------------------------------
 c     ---- Settings -----------------------------------------------------
       logical  :: if_load_BF   = .true.      ! full: .false. (from rest, useric)
       real(dp) :: noise_level  = 1.0e-3_dp   ! relative to |BF|; full: 0
-      integer  :: n_warmup     = 0           ! full: 60
+      integer  :: n_warmup     = 10          ! full: 50
       real(dp) :: newton_tol   = 1.0e-10_dp
       integer  :: tol_mode     = 1
       real(dp) :: couette_tol  = 1.0e-6_dp   ! check: |u - u_couette|/|u_couette|
@@ -93,8 +93,7 @@ c     -------------------------------------------------------------------
          call log_section('newton test settings (Taylor-Couette, 2Dh)')
          call log_setting('if_load_BF', if_load_BF)
          call log_setting('noise_level', noise_level)
-         call log_setting('n_dns', n_dns)
-         call log_setting('if_newton', if_newton)
+         call log_setting('n_warmup', n_warmup)
          call log_setting('newton_tol', newton_tol)
          call log_setting('tol_mode', tol_mode)
          call log_setting('couette_tol', couette_tol)
@@ -135,10 +134,10 @@ c     -------------------------------------------------------------------
             call sys%response(bf, eps, newton_tol)
             call bf%axpby(1.0_dp, eps, 1.0_dp)
             dF = eps%norm()
-            write(msg, '(A,I0,A,E16.7)') 'dns ', i, ': |phi_T(X) - X| = ', dF
+            write(msg, '(A,I0,A,E16.7)') 'warmup ', i, ': |phi_T(X) - X| = ', dF
             call nek_log_message(msg, 'main')
          end do
-         if (n_warmup > 0) call report('dns_last_increment', dF)
+         if (n_warmup > 0) call report('warmup_last_increment', dF)
 
          ! Newton
          tol = newton_tol

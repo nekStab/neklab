@@ -11,7 +11,7 @@
 #
 [GENERAL]
 stopAt = endTime
-endTime = 1000.0
+endTime = 1.0
 
 dt = 1.0e-2
 timeStepper = bdf3

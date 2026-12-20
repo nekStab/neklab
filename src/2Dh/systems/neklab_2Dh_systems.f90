@@ -49,7 +49,6 @@
      &                                nek_fourier_trajectory, BF_SNAPSHOT, BF_FOURIER,
      &                                bf_mem_budget_mb_default, bf_disk_max_gb_default,
      &                                bf_fourier_kmax_default, bf_fourier_tol_default
-         use neklab_t2Dh, only: t2Dh
          use neklab_2Dh_stepper, only: nek_advance_2Dh_axisym, nek_advance_2Dh_axisym_nl
          use neklab_timing, only: neklab_timer_start, neklab_timer_stop, neklab_timer_dump,
      &                            t_axisym_nl_step, t_close_mflow
@@ -70,6 +69,7 @@
          type, public :: nek_2Dh_system_settings
       !! Set by sys%init (set_option); 0 / .false. means "not set yet".
             real(dp) :: cfl_limit = 0.0_dp
+            real(dp) :: period = 0.0_dp
             real(dp) :: newton_tol_factor = 0.0_dp
             logical :: recompute_dt = .false.
             integer :: baseflow_mode = BF_SNAPSHOT
@@ -173,13 +173,15 @@
 
          interface
       ! periodic_orbit_2Dh.f90
-            module subroutine init_nek_system_upo_2Dh(self, cfl_limit, newton_tol_factor,
+            module subroutine init_nek_system_upo_2Dh(self, cfl_limit, period, newton_tol_factor,
      &                                                baseflow_mode, fourier_kmax, fourier_tol,
      &                                                bf_mem_budget_mb, bf_disk_max_gb,
      &                                                bf_ignore_disk_limit, verbose)
                class(nek_system_upo_2Dh), intent(inout) :: self
                real(dp), optional, intent(in) :: cfl_limit
       !! CFL target of the variable time step [0.4].
+               real(dp), optional, intent(in) :: period
+      !! Forcing period of the orbit (default: param(10))
                real(dp), optional, intent(in) :: newton_tol_factor
       !! Nek tolerances = newton_tol_factor*atol [0.1].
                integer, optional, intent(in) :: baseflow_mode

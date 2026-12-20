@@ -79,6 +79,8 @@
          associate (opts => self%opts, m => this_module, p => this_procedure)
             call set_option('CFL limit', opts%cfl_limit, param(26), SRC_DEFAULT, m, p, cfl_limit, vfmt='F20.8')
             param(26) = opts%cfl_limit
+            call set_option('period', opts%period, param(10), SRC_DEFAULT, m, p, period, vfmt='F20.8')
+            param(10) = opts%period
             call set_option('newton_tol_factor', opts%newton_tol_factor, newton_tol_factor_2Dh_default, SRC_DEFAULT, m, p, newton_tol_factor)
       ! storage of the orbit (the mode goes back to BF_SNAPSHOT when omitted)
             call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)
@@ -129,11 +131,7 @@
             type is (nek_dvector)
             select type (jac => self%jacobian)
             type is (nek_jacobian_upo_2Dh)
-               period = t2Dh%get_period()
-               if (period <= 0.0_dp) then
-                  msg = 'Period is not set. The driver must call t2Dh%init_flow with a non-zero Womersley number first.'
-                  call nek_stop_error(msg, this_module, this_procedure)
-               end if
+               period = self%opts%period
                call setup_orbit_storage(jac)
       ! Set the initial condition.
                call vec2nek(vx, vy, vz, pr, t, vec_in)
@@ -144,9 +142,6 @@
      &                                     cfl_limit         = self%opts%cfl_limit,
      &                                     vtol              = tol,
      &                                     ptol              = tol)
-      ! Start the flow-rate accumulator, seeded with the flow rate of the
-      ! initial condition (left endpoint of the first step), and the recording.
-               call t2Dh%reset_mflow(t2Dh%ubar())
                call jac%orbit%begin(period)
       ! Integrate exactly one period, recording every step.
                call run_period(period, step_2Dh_nl_mflow, jac%orbit,
@@ -164,7 +159,7 @@
       ! forms the amplitudes and phases and measures the quadrature error,
       ! which floors the outer Newton's tolerance.
                call neklab_timer_start(t_close_mflow)
-               call t2Dh%close_mflow(period=period)
+               !call t2Dh%close_mflow(period=period)
                call neklab_timer_stop(t_close_mflow)
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
@@ -205,7 +200,6 @@
             call neklab_timer_start(t_axisym_nl_step)
             call nek_advance_2Dh_axisym_nl()
             call neklab_timer_stop(t_axisym_nl_step)
-            call t2Dh%accumulate_mflow(t2Dh%ubar(), time, dt)
          end subroutine step_2Dh_nl_mflow
 
          subroutine setup_orbit_storage(jac)

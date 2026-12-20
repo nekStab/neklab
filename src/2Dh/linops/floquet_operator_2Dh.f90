@@ -43,8 +43,6 @@
      &                                bf_fourier_kmax_default, bf_fourier_tol_default
          use neklab_2Dh_axisym, only: init_2Dh_axisym
          use neklab_2Dh_stepper, only: nek_advance_2Dh_axisym, nek_advance_2Dh_axisym_nl
-         use neklab_t2Dh, only: t2Dh
-         use t2Dh_orbit, only: t2Dh_orbit_trajectory
          implicit none
          include "SIZE"
          include "TOTAL"
@@ -65,7 +63,7 @@
          character(len=*), parameter :: this_procedure = 'floquet_2Dh_axisym_init'
          character(len=256) :: msg
          type(nek_dvector), allocatable :: xT
-         real(dp) :: period, rnorm
+         real(dp) :: rnorm
          logical :: silent_
          silent_ = optval(silent, .false.)
          ! lpert check
@@ -78,10 +76,10 @@
             call log_setting('baseflow norm', bf%norm(), SRC_USR, m, p)
 
          ! 2Dh solver (no-op if already done) and period of the forcing
-            call init_2Dh_axisym(.true.)
-            period = t2Dh%get_period()
-            if (period <= 0.0_dp) then
-               msg = 'Period is not set: configure t2Dh (init_flow with a non-zero Womersley number) before the Floquet operator.'
+            call set_option('period', opts%period, param(10), SRC_DEFAULT, m, p, period, vfmt='F20.8')
+            param(10) = opts%period
+            if (opts%period <= 0.0_dp) then
+               msg = 'Period is not set: configure period before the Floquet operator.'
                call nek_stop_error(msg, m, p)
             end if
 
@@ -163,22 +161,22 @@
                call self%orbit%clear()
                deallocate (self%orbit)
             end if
-            allocate (t2Dh_orbit_trajectory :: self%orbit)
-            select type (orbit => self%orbit)
-            type is (t2Dh_orbit_trajectory)
-               call orbit%attach(prefix, base)
-            end select
-            self%tau = self%orbit%get_period()
-            call log_orbit(self, 'from files', m, p)
-            if (t2Dh%is_initialised()) then
-               if (t2Dh%is_unsteady()) then
-                  if (abs(self%tau - t2Dh%get_period()) > 1.0e-08_dp*self%tau) then
-                     write (msg, '(A,E16.8,A,E16.8)') 'Recorded period ', self%tau,
-     &                  ' differs from the t2Dh period ', t2Dh%get_period()
-                     call nek_log_warning(msg, m, p)
-                  end if
-               end if
-            end if
+            !allocate (t2Dh_orbit_trajectory :: self%orbit)
+            !select type (orbit => self%orbit)
+            !type is (t2Dh_orbit_trajectory)
+            !   call orbit%attach(prefix, base)
+            !end select
+            !self%tau = self%orbit%get_period()
+            !call log_orbit(self, 'from files', m, p)
+            !if (t2Dh%is_initialised()) then
+            !   if (t2Dh%is_unsteady()) then
+            !      if (abs(self%tau - t2Dh%get_period()) > 1.0e-08_dp*self%tau) then
+            !         write (msg, '(A,E16.8,A,E16.8)') 'Recorded period ', self%tau,
+     &      !            ' differs from the t2Dh period ', t2Dh%get_period()
+            !         call nek_log_warning(msg, m, p)
+            !      end if
+            !   end if
+            !end if
 
          ! Setup Nek5000 for the perturbation solver (replay).
             call setup_replay(self, .false.)

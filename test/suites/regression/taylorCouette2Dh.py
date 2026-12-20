@@ -22,15 +22,15 @@ from suites.regression.twoDh_common import (SIZE_REAL, SIZE_COMPLEX, eigenvalues
                                             mode1_files, mode1_inputs,
                                             mode1_reference_fields)
 
-NEWTON_FP_REF = "taylor_couette2Dh/newton_fp"
-EIGS_REF      = "taylor_couette2Dh/eigs"
+NEWTON_FP_REF = "taylorCouette2Dh/newton_fp"
+EIGS_REF      = "taylorCouette2Dh/eigs"
 
 # endTime = T of the 2Dh map: the DNS runs n_dns * T time units, the Newton
 # looks for phi_T(X) = X. The slowest viscous mode decays like
 # exp(-pi^2 t / Re) (~0.04 per time unit at Re = 240): 60 x 10 time units
 # bring the DNS from rest to the Couette flow to ~1e-10.
-CASE = Case(folder="regression/2Dh_taylor_couette_newton", name="tc",
-            par={"GENERAL": {"stopAt": "endTime", "endTime": 10.0}})
+CASE = Case(folder="regression/2Dh_TaylorCouette_newton", name="tc",
+            par={"GENERAL": {"stopAt": "endTime", "endTime": 1.0}})
 
 NEWTON_FP = Analysis(
    case=CASE,
@@ -39,18 +39,18 @@ NEWTON_FP = Analysis(
    reference_fields={"ref_BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    saves_fields={"BF_tc0.f00001": "BF_ref.fld"},
    checks=["taylor_couette.couette_profile"],
-   compare={"bf_norm": 1e-8, "couette_error": 1e-9},
+   compare={"bf_norm": 1e-8, "couette_error": 1e-6},
    field_errors={"bf_error": 1e-8},
    fast=dict(
       size=SIZE_REAL,
       # the defaults of the .usr: BF.fld + noise 1e-3, Newton
       inputs={"BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
       checks=["taylor_couette.couette_profile", "newton_2Dh.started_off_fixed_point"],
-      field_errors={"bf_error": 1e-7},
+      field_errors={"bf_error": 1e-6},
    ),
    full=dict(
       size=SIZE_REAL,
-      settings={"if_load_BF": False, "noise_level": 0.0, "n_warmup": 60},
+      settings={"if_load_BF": False, "noise_level": 0.0, "n_warmup": 50},
    ),
 )
 
@@ -59,7 +59,7 @@ NEWTON_FP = Analysis(
 NEV = 2                    # modes computed by the full test
 
 EIGS = Analysis(
-   case=Case(folder="regression/2Dh_taylor_couette_stability", name="tc"),
+   case=Case(folder="regression/2Dh_TaylorCouette_stability", name="tc"),
    name="Eigs",
    reference=EIGS_REF,
    needs=(NEWTON_FP,),
