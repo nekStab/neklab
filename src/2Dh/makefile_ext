@@ -8,32 +8,64 @@
 # Self-locating: P2DH is the directory of this file. This line must stay first.
 P2DH := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 
-# Prerequisites are the modules each file uses (package and core). The build
-# is make -j1 in neklab_ext order; the prerequisites make a change in a
-# module recompile the files that use it. A submodule always lists its
-# parent (it needs the parent's .smod).
-# Rules of files not ported yet are commented (phase N, 2Dh_optional/PLAN.md).
-
 # --- utilities
-$(OBJDIR)/neklab_timing.o	:$(P2DH)/neklab_timing.f90	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/neklab_2Dh_utils.o	:$(P2DH)/neklab_2Dh_utils.f90 $(OBJDIR)/neklab_utils.o $(OBJDIR)/neklab_nek_setup.o $(OBJDIR)/neklab_vectors.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_timing.o					:$(P2DH)/neklab_timing.f90									;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_utils.o				:$(P2DH)/neklab_2Dh_utils.f90 \
+													 $(OBJDIR)/neklab_utils.o \
+													 $(OBJDIR)/neklab_nek_setup.o \
+													 $(OBJDIR)/neklab_vectors.o								;$(FC) -c $(FL2) $< -o $@
 
 # --- solver/
-$(OBJDIR)/neklab_2Dh_common.o	:$(P2DH)/solver/neklab_2Dh_common.f90 $(OBJDIR)/neklab_timing.o $(OBJDIR)/neklab_nek_setup.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/neklab_2Dh_planar.o	:$(P2DH)/solver/neklab_2Dh_planar.f90 $(OBJDIR)/neklab_2Dh_common.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/neklab_2Dh_torsion.o	:$(P2DH)/solver/neklab_2Dh_torsion.f90 $(OBJDIR)/neklab_2Dh_common.o $(OBJDIR)/neklab_nek_forcing.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/neklab_2Dh_axisym.o	:$(P2DH)/solver/neklab_2Dh_axisym.f90 $(OBJDIR)/neklab_2Dh_common.o $(OBJDIR)/neklab_2Dh_torsion.o $(OBJDIR)/neklab_nek_forcing.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/neklab_2Dh_stepper.o	:$(P2DH)/solver/neklab_2Dh_stepper.f90 $(OBJDIR)/neklab_2Dh_planar.o $(OBJDIR)/neklab_2Dh_axisym.o $(OBJDIR)/neklab_2Dh_torsion.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_common.o				:$(P2DH)/solver/neklab_2Dh_common.f90 \
+													 $(OBJDIR)/neklab_timing.o \
+													 $(OBJDIR)/neklab_nek_setup.o								;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_planar.o				:$(P2DH)/solver/neklab_2Dh_planar.f90 \
+													 $(OBJDIR)/neklab_2Dh_common.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_torsion.o			:$(P2DH)/solver/neklab_2Dh_torsion.f90 \
+													 $(OBJDIR)/neklab_2Dh_common.o \
+													 $(OBJDIR)/neklab_nek_forcing.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_axisym.o				:$(P2DH)/solver/neklab_2Dh_axisym.f90 \
+													 $(OBJDIR)/neklab_2Dh_common.o \
+													 $(OBJDIR)/neklab_2Dh_torsion.o \
+													 $(OBJDIR)/neklab_nek_forcing.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_stepper.o			:$(P2DH)/solver/neklab_2Dh_stepper.f90 \
+													 $(OBJDIR)/neklab_2Dh_planar.o \
+													 $(OBJDIR)/neklab_2Dh_axisym.o \
+													 $(OBJDIR)/neklab_2Dh_torsion.o							;$(FC) -c $(FL2) $< -o $@
 
 # --- linops/
-$(OBJDIR)/neklab_2Dh_linops.o	:$(P2DH)/linops/neklab_2Dh_linops.f90 $(OBJDIR)/neklab_vectors.o $(OBJDIR)/neklab_trajectory.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/exponential_propagator_2Dh.o	:$(P2DH)/linops/exponential_propagator_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/floquet_operator_2Dh.o	:$(P2DH)/linops/floquet_operator_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_linops.o				:$(P2DH)/linops/neklab_2Dh_linops.f90 \
+													 $(OBJDIR)/neklab_vectors.o \
+													 $(OBJDIR)/neklab_trajectory.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/exponential_propagator_2Dh.o	:$(P2DH)/linops/exponential_propagator_2Dh.f90 \
+													 $(OBJDIR)/neklab_2Dh_linops.o \
+													 $(OBJDIR)/neklab_2Dh_stepper.o \
+													 $(OBJDIR)/neklab_2Dh_utils.o								;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/floquet_operator_2Dh.o			:$(P2DH)/linops/floquet_operator_2Dh.f90 \
+													 $(OBJDIR)/neklab_2Dh_linops.o \
+													 $(OBJDIR)/neklab_2Dh_stepper.o \
+													 $(OBJDIR)/neklab_2Dh_utils.o								;$(FC) -c $(FL2) $< -o $@
 
 # --- systems/
-$(OBJDIR)/neklab_2Dh_systems.o	:$(P2DH)/systems/neklab_2Dh_systems.f90 $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_timing.o $(OBJDIR)/neklab_trajectory.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/fixed_point_2Dh_axisym.o	:$(P2DH)/systems/fixed_point_2Dh_axisym.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o	;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/periodic_orbit_2Dh.o	:$(P2DH)/systems/periodic_orbit_2Dh.f90 $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/neklab_2Dh_stepper.o	;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/neklab_2Dh_systems.o			:$(P2DH)/systems/neklab_2Dh_systems.f90 \
+													 $(OBJDIR)/neklab_2Dh_stepper.o \
+													 $(OBJDIR)/neklab_timing.o \
+													 $(OBJDIR)/neklab_trajectory.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/fixed_point_2Dh_axisym.o		:$(P2DH)/systems/fixed_point_2Dh_axisym.f90 \
+													 $(OBJDIR)/neklab_2Dh_systems.o \
+													 $(OBJDIR)/neklab_2Dh_stepper.o							;$(FC) -c $(FL2) $< -o $@
+$(OBJDIR)/periodic_orbit_2Dh.o			:$(P2DH)/systems/periodic_orbit_2Dh.f90 \
+													 $(OBJDIR)/neklab_2Dh_systems.o \
+													 $(OBJDIR)/neklab_2Dh_stepper.o							;$(FC) -c $(FL2) $< -o $@
 
-# --- public interface (add the phase 3-4 objects when they exist)
-$(OBJDIR)/neklab_2Dh.o	:$(P2DH)/neklab_2Dh.f90 $(OBJDIR)/neklab_2Dh_linops.o $(OBJDIR)/exponential_propagator_2Dh.o $(OBJDIR)/floquet_operator_2Dh.o $(OBJDIR)/neklab_2Dh_systems.o $(OBJDIR)/fixed_point_2Dh_axisym.o $(OBJDIR)/periodic_orbit_2Dh.o $(OBJDIR)/neklab_2Dh_stepper.o $(OBJDIR)/neklab_2Dh_utils.o $(OBJDIR)/neklab_timing.o	;$(FC) -c $(FL2) $< -o $@
+# --- public interface
+$(OBJDIR)/neklab_2Dh.o						:$(P2DH)/neklab_2Dh.f90 \
+													 $(OBJDIR)/neklab_2Dh_linops.o \
+													 $(OBJDIR)/exponential_propagator_2Dh.o \
+													 $(OBJDIR)/floquet_operator_2Dh.o \
+													 $(OBJDIR)/neklab_2Dh_systems.o \
+													 $(OBJDIR)/fixed_point_2Dh_axisym.o \
+													 $(OBJDIR)/periodic_orbit_2Dh.o \
+													 $(OBJDIR)/neklab_2Dh_stepper.o \
+													 $(OBJDIR)/neklab_2Dh_utils.o \
+													 $(OBJDIR)/neklab_timing.o									;$(FC) -c $(FL2) $< -o $@

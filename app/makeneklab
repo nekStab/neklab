@@ -14,53 +14,6 @@ ar=""
 : "${NEK_SOURCE_ROOT:?NEK_SOURCE_ROOT is not set}"
 : "${NEKLAB_SOURCE_ROOT:?NEKLAB_SOURCE_ROOT is not set}"
 
-#-------------------------------------------------------------------------------
-# Crash-safe handling of the user case file
-#
-# The case file has to be hidden from nekconfig while the dummy is built.
-# It is moved into a subdirectory (invisible to the *.usr glob) rather than
-# renamed in place, and an EXIT trap puts it back on every exit path:
-# success, "set -e" abort, or Ctrl-C.
-#-------------------------------------------------------------------------------
-STASH_DIR=".neklab_stash"
-DUMMY="nek_dummy.usr"
-
-restore_case() {
-   local rc=$?
-   local f base
-   rm -f "$DUMMY" 2>/dev/null || true
-   if [[ -d "$STASH_DIR" ]]; then
-      for f in "$STASH_DIR"/*.usr; do
-         [[ -e "$f" ]] || continue
-         base=$(basename "$f")
-         if [[ -e "./$base" ]]; then
-            # Someone recreated the case file while we were interrupted.
-            # Never clobber it -- park our copy next to it instead.
-            mv -f "$f" "./$base.recovered"
-            echo "  [recover] ./$base already exists, stashed copy saved as $base.recovered"
-         else
-            mv -f "$f" "./$base" && echo "  [recover] restored $base"
-         fi
-      done
-      rmdir "$STASH_DIR" 2>/dev/null || true
-   fi
-   # Leftovers from older revisions of this script.
-   for f in *.usr_tmp; do
-      [[ -e "$f" ]] || continue
-      base="${f%.usr_tmp}.usr"
-      if [[ ! -e "$base" ]]; then
-         mv -f "$f" "$base" && echo "  [recover] restored $base from $f"
-      fi
-   done
-   return $rc
-}
-
-# Heal a directory left broken by a previous run, then arm the trap.
-restore_case
-trap 'restore_case' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 # Fetch version information for user reference
 N_VERSION=$(git -C "$NEK_SOURCE_ROOT" describe --tag --long --always)
 NS_VERSION=$(git -C "$NEKLAB_SOURCE_ROOT" describe --tag --long --always)
@@ -86,6 +39,7 @@ if command -v mpiifort >/dev/null 2>&1; then
 
     FFLAGS+=" -g -traceback"
     USR_LFLAGS+=" -I${MKLROOT}/include -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_ilp64.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl"
+    MODDIR_FLAG="-module"
 else
     if [[ "$(uname)" == "Darwin" ]]; then
         # On macOS with Homebrew's mpif90
@@ -108,9 +62,18 @@ else
     FFLAGS+=" -g" # Enables debugging information.
     FFLAGS+=" -fbacktrace" # Provides a backtrace in case of errors, useful for debugging.
     FFLAGS+=" -std=legacy -Wall" # Provides a backtrace in case of errors, useful for debugging.
+    MODDIR_FLAG="-J"
 fi
 
 CFLAGS+=" -w" # Disable warnings for C compiler
+
+# Module files (.mod, .smod) go straight to obj/, which Nek's makefile already
+# searches (-I$(OBJDIR)): one place for them during and between builds.
+# The flag is NOT put in FFLAGS: FFLAGS is exported, and Nek's makefile has
+# FFLAGS += <flags given to nekconfig>, so make sees every FFLAGS flag twice
+# (environment + makefile). Harmless for most flags, but gfortran accepts one
+# -J only. It is added to FL2 in makefile_usr.inc instead (below).
+MODDIR="$PWD/obj"
 
 #-------------------------------------------------------------------------------
 # Linking with LAPACK and BLAS
@@ -164,67 +127,93 @@ export FFLAGS
 # Update makefile and static variables
 echo "include $NEKLAB_SOURCE_ROOT/src/makefile_neklab" > makefile_usr.inc
 
-# User-specified object files
-USR_NEKLAB="neklab_vectors.o"
-USR_NEKLAB+=" real_vectors.o"
-USR_NEKLAB+=" real_extended_vectors.o"
-USR_NEKLAB+=" complex_vectors.o"
-USR_NEKLAB+=" neklab_logging.o"
-USR_NEKLAB+=" neklab_nek_setup.o"
-USR_NEKLAB+=" neklab_utils.o"
-USR_NEKLAB+=" neklab_nek_forcing.o"
-USR_NEKLAB+=" neklab_linops.o"
-USR_NEKLAB+=" exponential_propagator.o"
-USR_NEKLAB+=" exponential_propagator_temp.o"
-USR_NEKLAB+=" resolvent.o"
-USR_NEKLAB+=" neklab_trajectory.o"
-USR_NEKLAB+=" base_trajectory.o"
-USR_NEKLAB+=" snapshots_trajectory.o"
-USR_NEKLAB+=" fourier_trajectory.o"
-USR_NEKLAB+=" neklab_systems.o"
-USR_NEKLAB+=" fixed_point.o"
-USR_NEKLAB+=" fixed_point_temp.o"
-USR_NEKLAB+=" periodic_orbit.o"
-USR_NEKLAB+=" neklab_otd.o"
-USR_NEKLAB+=" neklab_analysis.o"
-USR_NEKLAB+=" neklab.o"
+# neklab core objects, in build order: src/neklab_core (written with
+# src/makefile_neklab by tools/gen_pkg_make.py)
+if [[ ! -f "$NEKLAB_SOURCE_ROOT/src/neklab_core" ]]; then
+   echo "ERROR: $NEKLAB_SOURCE_ROOT/src/neklab_core is missing (tools/gen_pkg_make.py writes it)."
+   exit 1
+fi
+USR_NEKLAB="$(sed 's/#.*//' "$NEKLAB_SOURCE_ROOT/src/neklab_core" | xargs)"
 
 #-------------------------------------------------------------------------------
 # Optional packages (conditional compilation)
 #
 # A package is a directory src/<name>/ with two files:
-#    neklab_ext     its object files, one per line, in build order
-#    makefile_ext   their make rules
-# A case enables it with its name in ./neklab.opts or NEKLAB_OPTIONAL="2Dh";
-# an absolute path names a package outside the neklab tree.
+#    neklab_ext     its object files, one per line, in build order, and
+#                   optionally the lines
+#                      #@requires <pkg> ...   packages it needs
+#                      #@module <name>        its public module [neklab_<name>]
+#    makefile_ext   their make rules (self-locating, one variable per package)
+# A case enables packages with their names in ./neklab.ext or
+# NEKLAB_EXTENSION="2Dh helix"; an absolute path names a package outside the
+# neklab tree. A required package is enabled before the package that needs it,
+# listed or not and in any order.
 #-------------------------------------------------------------------------------
 NEKLAB_EXTENSION="${NEKLAB_EXTENSION:-} $([[ -f neklab.ext ]] && sed 's/#.*//' neklab.ext)"
 EXT_ENABLED=""
-for neklab_extension in $NEKLAB_EXTENSION; do
-   [[ " $EXT_ENABLED " == *" $neklab_extension "* ]] && continue
-   [[ "$neklab_extension" == /* ]] && dir=$neklab_extension || dir=$NEKLAB_SOURCE_ROOT/src/$neklab_extension
-   if [[ ! -f "$dir/neklab_ext" || ! -f "$dir/makefile_ext" ]]; then
-      echo "ERROR: package '$neklab_extension' is requested (neklab.ext / NEKLAB_EXTENSION), but $dir has no neklab_ext and makefile_ext."
+EXT_VISITING=""
+neklab_enable_extension() {
+   local name=$1 dir req obj
+   [[ " $EXT_ENABLED " == *" $name "* ]] && return 0
+   if [[ " $EXT_VISITING " == *" $name "* ]]; then
+      echo "ERROR: circular requirement between packages ($EXT_VISITING $name)."
       exit 1
    fi
+   [[ "$name" == /* ]] && dir=$name || dir=$NEKLAB_SOURCE_ROOT/src/$name
+   if [[ ! -f "$dir/neklab_ext" || ! -f "$dir/makefile_ext" ]]; then
+      echo "ERROR: package '$name' is requested (neklab.ext / NEKLAB_EXTENSION / #@requires), but $dir has no neklab_ext and makefile_ext."
+      exit 1
+   fi
+   EXT_VISITING+=" $name"
+   for req in $(sed -n 's/^#@requires//p' "$dir/neklab_ext"); do
+      if [[ " $EXT_ENABLED " != *" $req "* && " $NEKLAB_EXTENSION " != *" $req "* ]]; then
+         echo "  package '$name' requires '$req': enabled as well"
+      fi
+      neklab_enable_extension "$req"
+   done
    echo "include $dir/makefile_ext" >> makefile_usr.inc
    for obj in $(sed 's/#.*//' "$dir/neklab_ext"); do
       if [[ " $USR_NEKLAB " == *" $obj "* ]]; then
-         echo "ERROR: package '$neklab_extension' lists $obj, which neklab or another package already builds."
+         echo "ERROR: package '$name' lists $obj, which neklab or another package already builds."
          exit 1
       fi
       USR_NEKLAB+=" $obj"
    done
-   EXT_ENABLED+=" $neklab_extension"
+   EXT_ENABLED+=" $name"
+}
+for neklab_extension in $NEKLAB_EXTENSION; do
+   neklab_enable_extension "$neklab_extension"
 done
 
+# Packages of the tree and their public modules, for the check below:
+# "name:module" pairs (no associative array: bash 3 on macOS).
+EXT_MODULES=""
+for f in "$NEKLAB_SOURCE_ROOT"/src/*/neklab_ext; do
+   [[ -e "$f" ]] || continue
+   name=$(basename "$(dirname "$f")")
+   mod=$(sed -n 's/^#@module[[:space:]]*\([[:alnum:]_]*\).*/\1/p' "$f" | head -1)
+   EXT_MODULES+=" $name:${mod:-neklab_$name}"
+done
+
+# The case file is compiled only after every neklab and package object (and
+# so after every .mod it can use): Nek's own rule for it lists only SIZE and
+# the .usr, which lets a parallel make compile it too early. makefile_usr.inc
+# is included at the end of Nek's makefile, where USRF, OBJDIR and USR exist.
+cat >> makefile_usr.inc <<EOF
+
+# module files of neklab, the packages and the case: written to obj/
+FL2 += $MODDIR_FLAG \$(OBJDIR)
+
+# the case file needs the modules of every USR object (parallel builds)
+\$(USRF): \$(addprefix \$(OBJDIR)/,\$(USR))
+EOF
+
 #-------------------------------------------------------------------------------
-# Casename detection (strict: exactly one .usr, dummy excluded)
+# Casename detection (strict: exactly one .usr)
 #-------------------------------------------------------------------------------
 usr_files=()
 for f in *.usr; do
    [[ -e "$f" ]] || continue
-   [[ "$f" == "$DUMMY" ]] && continue
    usr_files+=("$f")
 done
 
@@ -256,14 +245,20 @@ else
 
    # The case uses a package that exists but is not enabled: stop now,
    # rather than with a missing module (or, with a stale .mod, a link error).
-   for name in "${!EXT_DIR[@]}"; do
+   for pair in $EXT_MODULES; do
+      name=${pair%%:*}; mod=${pair#*:}
       [[ " $EXT_ENABLED " == *" $name "* ]] && continue
-      if grep -qiE "^\s+use\s+${EXT_MODULE[$name]}\b" "$CASENAME.usr"; then
-         echo "ERROR: $CASENAME.usr uses ${EXT_MODULE[$name]} (package '$name'), but it is not enabled."
+      if grep -qiE "^\s+use\s+${mod}\b" "$CASENAME.usr"; then
+         echo "ERROR: $CASENAME.usr uses $mod (package '$name'), but it is not enabled."
          echo "       Add '$name' to neklab.ext in this directory."
          exit 1
       fi
    done
+
+   # Parallel jobs: NEKLAB_JOBS, else the number of cores.
+   if [[ -z "${NEKLAB_JOBS:-}" ]]; then
+      NEKLAB_JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
+   fi
 
    # Output summary of settings
    echo ""
@@ -283,62 +278,37 @@ else
    echo "      compiler:     $(which $FC)"
    echo "      flags:      $FFLAGS"
    echo "      link-flags: $USR_LFLAGS"
+   echo "      parallel jobs: $NEKLAB_JOBS"
+   echo ""
+   echo "Add neklab specifics to compilation:"
+   echo "        USR_NEKLAB = $USR_NEKLAB"
+   echo ""
 
    # Start a fresh log for this build
    : > build.log
 
-   # Compile dummy first
-   echo ""
    echo "#############################################################"
-   echo "#              Compiling base nek nek_dummy.usr             #"
+   echo "#                  Compiling $CASENAME.usr"
    echo "#############################################################"
    echo ""
 
-   # Hide the real case file where the *.usr glob cannot reach it.
-   # From here on, the EXIT trap guarantees it comes back.
-   mkdir -p "$STASH_DIR" || { echo "ERROR: cannot create $STASH_DIR"; exit 1; }
-   mv "$CASENAME.usr" "$STASH_DIR/$CASENAME.usr" || {
-      echo "ERROR: cannot stash $CASENAME.usr"; exit 1; }
-   cp "$NEK_SOURCE_ROOT/short_tests/chan2d/chan2d.usr" "$DUMMY" || {
-      echo "ERROR: cannot install $DUMMY"; exit 1; }
+   # Module files of older builds left in the case directory would shadow
+   # the ones in obj/: move them there (the build rewrites what changed).
+   mkdir -p "$MODDIR"
+   for f in ./*.mod ./*.smod; do
+      [[ -e "$f" ]] && mv -f "$f" "$MODDIR/"
+   done
 
+   USR=$USR_NEKLAB
+   export USR
    set +a -e
    set -o pipefail
    $NEK_SOURCE_ROOT/bin/nekconfig $@
    $NEK_SOURCE_ROOT/bin/nekconfig -build-dep
 
-   # Compile dummy in parallel
-   make -j4 2>&1 | tee -a build.log
-
-   # Compile full case in serial to avoid race condition
-   echo "#############################################################"
-   echo "#                  Compiling $CASENAME.usr"
-   echo "#############################################################"
-   echo ""
-   echo "Add neklab specifics to compilation:"
-   echo "        USR_NEKLAB = $USR_NEKLAB"
-   echo ""
-   USR=$USR_NEKLAB
-   export USR
-   $NEK_SOURCE_ROOT/bin/nekconfig $@
-
-   # Swap the dummy back out for the real case file.
-   rm -f "$DUMMY"
-   mv -f "$STASH_DIR/$CASENAME.usr" "./$CASENAME.usr"
-   rmdir "$STASH_DIR" 2>/dev/null || true
-
-   touch $CASENAME.usr
-
-   set +a -e
-   $NEK_SOURCE_ROOT/bin/nekconfig $@
-   $NEK_SOURCE_ROOT/bin/nekconfig -build-dep
-
-   # Compile the case in serial
-   make -j1 2>&1 | tee -a build.log
-
+   # One parallel build: the order comes from the prerequisites of the rules
+   # (makefile_neklab, the packages' makefile_ext, the $(USRF) line above).
+   touch "$CASENAME.usr"
+   make -j"$NEKLAB_JOBS" 2>&1 | tee -a build.log
    set +o pipefail
-   if [ $(ls *.mod 2>/dev/null | wc -l) -gt 0 ]; then
-      mv *.mod obj
-      mv *.smod obj 2>/dev/null || true
-   fi
 fi
