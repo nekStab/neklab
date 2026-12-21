@@ -13,8 +13,7 @@
             param(26) = opts%cfl_limit
             call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
             call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
-            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p,
-     &                      newton_tol_factor)
+            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p, newton_tol_factor)
 
             opts%is_set = .true.
          end associate

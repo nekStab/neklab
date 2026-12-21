@@ -71,15 +71,15 @@
             real(dp) :: cfl_limit = 0.0_dp
             real(dp) :: period = 0.0_dp
             real(dp) :: newton_tol_factor = 0.0_dp
-            logical :: recompute_dt = .false.
-            integer :: baseflow_mode = BF_SNAPSHOT
-            integer :: fourier_kmax = 0
+            logical  :: recompute_dt = .false.
+            integer  :: baseflow_mode = BF_SNAPSHOT
+            integer  :: fourier_kmax = 0
             real(dp) :: fourier_tol = 0.0_dp
             real(dp) :: bf_mem_budget_mb = 0.0_dp
             real(dp) :: bf_disk_max_gb = 0.0_dp
-            logical :: bf_ignore_disk_limit = .false.
-            logical :: verbose = .false.
-            integer :: bf_stamp = 0
+            logical  :: bf_ignore_disk_limit = .false.
+            logical  :: verbose = .false.
+            integer  :: bf_stamp = 0
       !! Bumped by init: the orbit storage is rebuilt at the next evaluation.
             logical :: is_set = .false.
          end type nek_2Dh_system_settings

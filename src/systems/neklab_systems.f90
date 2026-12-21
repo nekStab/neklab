@@ -42,25 +42,25 @@
       ! BF_SNAPSHOT (every state, default) or BF_FOURIER (truncated series).
 
          type, public :: nek_system_settings
-            real(kind=dp) :: cfl_limit         = 0.0_dp
-            real(kind=dp) :: p2v_factor        = 0.0_dp
-            real(kind=dp) :: newton_tol_factor = 0.0_dp
-            real(kind=dp) :: ptol_min_par      = 0.0_dp
-            real(kind=dp) :: vtol_min_par      = 0.0_dp
-            logical       :: recompute_dt      = .true.
-            logical       :: is_set            = .false.
+            real(dp) :: cfl_limit         = 0.0_dp
+            real(dp) :: p2v_factor        = 0.0_dp
+            real(dp) :: newton_tol_factor = 0.0_dp
+            real(dp) :: ptol_min_par      = 0.0_dp
+            real(dp) :: vtol_min_par      = 0.0_dp
+            logical  :: recompute_dt      = .true.
+            logical  :: is_set            = .false.
       ! periodic orbits only
-            integer       :: baseflow_mode     = BF_SNAPSHOT
-            integer       :: fourier_kmax      = 0          ! harmonics accumulated
-            real(kind=dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
-            logical       :: variable_dt       = .false.    ! variable time step (from the .par)
-            integer       :: n_land            = 0          ! variable dt: steps landing on T
-            real(kind=dp) :: bf_mem_budget_mb  = 0.0_dp     ! memory for the stored base flow, per rank
-            real(kind=dp) :: bf_disk_max_gb    = 0.0_dp     ! snapshots: scratch files, all ranks
-            logical       :: outpost_BF        = .false.    ! output the baseflow to a file
-            logical       :: verbose           = .false.    ! print information about the Fourier baseflow construction
-            integer       :: bf_stamp          = 0          ! bumped by init: rebuild the storage
-            logical       :: bf_ignore_disk_limit = .false.
+            integer  :: baseflow_mode     = BF_SNAPSHOT
+            integer  :: fourier_kmax      = 0          ! harmonics accumulated
+            real(dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
+            logical  :: variable_dt       = .false.    ! variable time step (from the .par)
+            integer  :: n_land            = 0          ! variable dt: steps landing on T
+            real(dp) :: bf_mem_budget_mb  = 0.0_dp     ! memory for the stored base flow, per rank
+            real(dp) :: bf_disk_max_gb    = 0.0_dp     ! snapshots: scratch files, all ranks
+            logical  :: outpost_BF        = .false.    ! output the baseflow to a file
+            logical  :: verbose           = .false.    ! print information about the Fourier baseflow construction
+            integer  :: bf_stamp          = 0          ! bumped by init: rebuild the storage
+            logical  :: bf_ignore_disk_limit = .false.
          end type nek_system_settings
       
       !--------------------------------------------------
@@ -90,17 +90,14 @@
       
       ! --> Type-bound procedures for nek_system & nek_jacobian
          interface
+            ! nek_system
             module subroutine init_nek_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
             end subroutine
-
-            module subroutine sync_nek_jacobian(self)
-               class(nek_system), intent(inout) :: self
-            end subroutine sync_nek_jacobian
             
             module subroutine nonlinear_map(self, vec_in, vec_out, atol)
                class(nek_system), intent(inout) :: self
@@ -108,7 +105,12 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map
+
+            module subroutine sync_nek_jacobian(self)
+               class(nek_system), intent(inout) :: self
+            end subroutine sync_nek_jacobian
       
+            ! nek_jacobian
             module subroutine jac_exptA_matvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -161,17 +163,14 @@
       
       ! --> Type-bound procedures for nek_system & nek_jacobian
          interface
+            ! nek_temp_system
             module subroutine init_nek_temp_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_temp_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
             end subroutine
-
-            module subroutine sync_nek_temp_jacobian(self)
-               class(nek_temp_system), intent(inout) :: self
-            end subroutine sync_nek_temp_jacobian
 
             module subroutine nonlinear_map_temp(self, vec_in, vec_out, atol)
                class(nek_temp_system), intent(inout) :: self
@@ -179,7 +178,12 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_temp
-      
+            
+            module subroutine sync_nek_temp_jacobian(self)
+               class(nek_temp_system), intent(inout) :: self
+            end subroutine sync_nek_temp_jacobian
+            
+            ! nek_temp_jacobian
             module subroutine jac_exptA_temp_matvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -245,15 +249,15 @@
      &                                            outpost_BF, verbose, variable_dt, n_land,
      &                                            bf_mem_budget_mb, bf_disk_max_gb, bf_ignore_disk_limit)
                class(nek_upo_system), intent(inout) :: self
-               real(kind=dp), optional, intent(in) :: cfl_limit
-               real(kind=dp), optional, intent(in) :: p2v_factor
-               real(kind=dp), optional, intent(in) :: newton_tol_factor
+               real(dp), optional, intent(in) :: cfl_limit
+               real(dp), optional, intent(in) :: p2v_factor
+               real(dp), optional, intent(in) :: newton_tol_factor
                logical, optional, intent(in) :: recompute_dt
                integer, optional, intent(in) :: baseflow_mode
                !! BF_SNAPSHOT (default) or BF_FOURIER
                integer, optional, intent(in) :: fourier_kmax
                !! harmonics accumulated during the nonlinear run [32]
-               real(kind=dp), optional, intent(in) :: fourier_tol
+               real(dp), optional, intent(in) :: fourier_tol
                !! relative energy of the truncated harmonics (fluctuating part) [1e-8]
                integer, optional, intent(in) :: fourier_stride
                !! ignored: the Fourier storage uses every step (kept for old decks)
@@ -265,22 +269,13 @@
                !! variable time step in the nonlinear run [from the .par: param(12) > 0]
                integer, optional, intent(in) :: n_land
                !! variable dt: equal steps that land exactly on T [2]
-               real(kind=dp), optional, intent(in) :: bf_mem_budget_mb
+               real(dp), optional, intent(in) :: bf_mem_budget_mb
                !! memory for the stored base flow per rank [256 MB]
-               real(kind=dp), optional, intent(in) :: bf_disk_max_gb
+               real(dp), optional, intent(in) :: bf_disk_max_gb
                !! BF_SNAPSHOT: limit on the scratch files, all ranks [100 GB]
                logical, optional, intent(in) :: bf_ignore_disk_limit
                !! BF_SNAPSHOT: do not stop above bf_disk_max_gb [.false.]
             end subroutine
-
-            module subroutine sync_nek_upo_jacobian(self)
-               class(nek_upo_system), intent(inout) :: self
-            end subroutine sync_nek_upo_jacobian
-
-            module subroutine outpost_fourier_upo(self, prefix)
-               class(nek_upo_system), intent(inout) :: self
-               character(len=3), intent(in) :: prefix
-            end subroutine outpost_fourier_upo
 
             module subroutine nonlinear_map_upo(self, vec_in, vec_out, atol)
                class(nek_upo_system), intent(inout) :: self
@@ -312,6 +307,15 @@
                class(abstract_vector_rdp), intent(in) :: vec_in
                integer, intent(in) :: istep
             end subroutine
+
+            module subroutine sync_nek_upo_jacobian(self)
+               class(nek_upo_system), intent(inout) :: self
+            end subroutine sync_nek_upo_jacobian
+
+            module subroutine outpost_fourier_upo(self, prefix)
+               class(nek_upo_system), intent(inout) :: self
+               character(len=3), intent(in) :: prefix
+            end subroutine outpost_fourier_upo
          end interface
       
       contains

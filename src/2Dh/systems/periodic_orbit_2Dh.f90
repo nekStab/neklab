@@ -149,8 +149,8 @@
       ! Copy the final solution to vector; close the recording (sum(dt) = T).
                call nek2vec(vec_out, vx, vy, vz, pr, t)
                call jac%orbit%finish(vec_in)
-               if (jac%orbit%nsteps() < upo_2Dh_nsteps_min) then
-                  write (msg, '(A,I0,A,I0,A)') 'The orbit is resolved by ', jac%orbit%nsteps(),
+               if (jac%orbit%get_nsteps() < upo_2Dh_nsteps_min) then
+                  write (msg, '(A,I0,A,I0,A)') 'The orbit is resolved by ', jac%orbit%get_nsteps(),
      &               ' steps only (minimum ', upo_2Dh_nsteps_min, '). Lower the CFL target '//
      &               'or check the period.'
                   call nek_stop_error(msg, this_module, this_procedure)
@@ -164,7 +164,7 @@
       ! Evaluate residual F(X) - X.
                call vec_out%sub(vec_in)
       ! One CSV row for this F evaluation (every timer read there is idle).
-               call neklab_timer_dump('F', eval=self%get_eval_counter(), nsteps=jac%orbit%nsteps())
+               call neklab_timer_dump('F', eval=self%get_eval_counter(), nsteps=jac%orbit%get_nsteps())
             class default
                call type_error('self%jacobian', 'nek_jacobian_upo_2Dh', 'INOUT', this_module, this_procedure)
             end select
@@ -182,12 +182,12 @@
 
          module procedure jac_direct_map_upo_2Dh
          call orbit_jacobian_map(self, vec_in, vec_out, .false., 'jac_direct_map_upo_2Dh')
-         call neklab_timer_dump('J', matvec=self%get_counter(.false.), nsteps=self%orbit%nsteps())
+         call neklab_timer_dump('J', matvec=self%get_counter(.false.), nsteps=self%orbit%get_nsteps())
          end procedure jac_direct_map_upo_2Dh
 
          module procedure jac_adjoint_map_upo_2Dh
          call orbit_jacobian_map(self, vec_in, vec_out, .true., 'jac_adjoint_map_upo_2Dh')
-         call neklab_timer_dump('JT', rmatvec=self%get_counter(.true.), nsteps=self%orbit%nsteps())
+         call neklab_timer_dump('JT', rmatvec=self%get_counter(.true.), nsteps=self%orbit%get_nsteps())
          end procedure jac_adjoint_map_upo_2Dh
 
       !====================================================================
@@ -256,7 +256,7 @@
                      cfl = self%opts%cfl_limit
                      tol = self%opts%newton_tol_factor
                   end if
-                  nst = self%orbit%nsteps()
+                  nst = self%orbit%get_nsteps()
       ! Base flow of the first replay step: sizes the solver setup (CFL). The
       ! time steps themselves are forced by install at every step.
                   call self%orbit%replay_start(reverse=trans)

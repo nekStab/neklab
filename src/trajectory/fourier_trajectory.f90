@@ -41,7 +41,7 @@
          implicit none
          include "SIZE"
          include "TOTAL"
-         character(len=*), parameter :: this_submodule = 'fourier_trajectory'
+         character(len=*), parameter :: this_module = 'fourier_trajectory'
          real(dp), parameter :: twopi = 8.0_dp*atan(1.0_dp)
          integer, parameter :: nwin = 5
       !! Samples kept while sampling: i-4 .. i.
@@ -58,6 +58,9 @@
          real(dp), parameter :: glw(ngl) = [  0.1012285362903763_dp,  0.2223810344533745_dp,
      &                0.3137066458778873_dp,  0.3626837833783620_dp,  0.3626837833783620_dp,
      &                0.3137066458778873_dp,  0.2223810344533745_dp,  0.1012285362903763_dp ]
+         integer, parameter :: lv = lx1*ly1*lz1*lelv
+         integer, parameter :: lp = lx2*ly2*lz2*lelv
+         integer, parameter :: lt = lx1*ly1*lz1*lelt
 
       contains
 
@@ -86,19 +89,19 @@
             self%kmax = optval(kmax, bf_fourier_kmax_default)
             self%tol = optval(tol, bf_fourier_tol_default)
             self%verbose = optval(verbose, .false.)
-            if (self%kmax < 0) call nek_stop_error('kmax must be >= 0.', this_submodule, this_procedure)
-            if (self%tol <= 0.0_dp) call nek_stop_error('tol must be positive.', this_submodule, this_procedure)
+            if (self%kmax < 0) call nek_stop_error('kmax must be >= 0.', this_module, this_procedure)
+            if (self%tol <= 0.0_dp) call nek_stop_error('tol must be positive.', this_module, this_procedure)
 
             need = 2*(self%kmax + 1) + nextra
             write (msg, '(A,I0,A,ES9.2,A,I0,A)') '   kmax = ', self%kmax, ', tol = ', self%tol,
      &         ': ', need, ' states while sampling.'
-            call nek_log_message(msg, this_submodule, this_procedure)
+            call nek_log_message(msg, this_module, this_procedure)
             if (need > self%budget_states()) then
                write (msg, '(A,I0,A,I0,A,I0,A)') 'kmax = ', self%kmax, ' needs ', need,
      &            ' states, the memory budget holds ', self%budget_states(), '.'
-               call nek_log_message(msg, this_submodule, this_procedure)
+               call nek_log_message(msg, this_module, this_procedure)
                call nek_stop_error('The Fourier storage does not fit the memory budget: lower '//
-     &            'fourier_kmax or raise the memory budget.', this_submodule, this_procedure)
+     &            'fourier_kmax or raise the memory budget.', this_module, this_procedure)
             end if
          end subroutine fourier_init
 
@@ -113,7 +116,7 @@
             nloc = self%fields%nloc
             km = self%kmax
             if (nloc < 1) call nek_stop_error('Fourier storage used before its init.',
-     &         this_submodule, 'fourier_rec_init')
+     &         this_module, 'fourier_rec_init')
             call free_series(self)
             allocate (self%a(nloc, 0:km), self%b(nloc, 0:km))
             allocate (self%win(nloc, 0:nwin - 1), self%ustart(nloc, 0:nstart - 1), self%scr(nloc))
@@ -141,7 +144,7 @@
             nloc = self%fields%nloc
             i = k - 1
             if (i /= self%nlast + 1) call nek_stop_error('Samples out of order.',
-     &         this_submodule, 'fourier_rec_sample')
+     &         this_module, 'fourier_rec_sample')
             slot = mod(i, nwin)
             self%win(:, slot) = state(1:nloc)
             self%wc(:, slot) = 0.0_dp
@@ -179,8 +182,10 @@
             integer :: nn, i, k, kcap, l
 
             nn = self%nlast
-            if (nn < nstart - 1) call nek_stop_error('The Fourier storage needs at least 4 steps.',
-     &         this_submodule, this_procedure)
+            if (nn < nstart - 1) then
+               msg = 'The Fourier storage needs at least 4 steps.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             tt = self%period
 
       ! ---- last interval (stencil N-3..N) and the samples still in the window
@@ -249,13 +254,13 @@
                   if (self%energy(self%kmax)/efluc > self%tol) then
                      write (msg, '(A,I0,A,ES10.3,A)') 'Harmonic kmax = ', self%kmax, ' still carries ',
      &                  self%energy(self%kmax)/efluc, ' of the fluctuation (> tol): raise fourier_kmax.'
-                     call nek_log_warning(msg, this_submodule, this_procedure)
+                     call nek_log_warning(msg, this_module, this_procedure)
                   end if
                end if
                if (kcap < self%kmax .and. self%nk == kcap) then
                   write (msg, '(A,I0,A,I0,A)') 'Only ', nn, ' steps: at most ', kcap,
      &               ' harmonics are resolved.'
-                  call nek_log_warning(msg, this_submodule, this_procedure)
+                  call nek_log_warning(msg, this_module, this_procedure)
                end if
             end if
 
@@ -266,7 +271,7 @@
             if (self%nk > 0 .and. self%ppw < ppw_min) then
                write (msg, '(A,I0,A,F6.2,A)') 'Harmonic ', self%nk, ' is resolved by only ', self%ppw,
      &            ' steps per period at the largest dt.'
-               call nek_log_warning(msg, this_submodule, this_procedure)
+               call nek_log_warning(msg, this_module, this_procedure)
             end if
             self%quad_err = probe_error(self, nn, max(kcap, 1))
 
@@ -275,21 +280,21 @@
                e0 = max(efluc, tiny(1.0_dp))
                do k = 1, self%kmax
                   write (msg, '(A,I4,A,ES12.5)') '   k = ', k, '   E_k/E_fluc = ', self%energy(k)/e0
-                  call nek_log_information(msg, this_submodule, this_procedure)
+                  call nek_log_information(msg, this_module, this_procedure)
                end do
             end if
             write (msg, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A,ES9.2)') 'Kept ', self%nk, ' of ', self%kmax,
      &         ' harmonics: truncation ', self%err_est, ', quadrature ', self%quad_err,
      &         ', jump |r|^2/E_0 ', self%fields%energy(self%drift)/max(self%energy(0), tiny(1.0_dp))
-            call nek_log_information(msg, this_submodule, this_procedure)
+            call nek_log_information(msg, this_module, this_procedure)
 
       ! ---- free the sampling storage and the harmonics not kept
             deallocate (self%win, self%wc, self%ws, self%ustart, self%probe)
             if (self%nk < self%kmax) then
-               allocate (tmp(self%fields%nloc, 0:self%nk))
-               tmp = self%a(:, 0:self%nk); call move_alloc(tmp, self%a)
-               allocate (tmp(self%fields%nloc, 0:self%nk))
-               tmp = self%b(:, 0:self%nk); call move_alloc(tmp, self%b)
+               allocate (tmp(self%fields%nloc, 0:self%nk)); tmp = self%a(:, 0:self%nk)
+               call move_alloc(tmp, self%a)
+               allocate (tmp(self%fields%nloc, 0:self%nk)); tmp = self%b(:, 0:self%nk)
+               call move_alloc(tmp, self%b)
             end if
          end subroutine fourier_rec_close
 
@@ -310,10 +315,15 @@
             class(nek_fourier_trajectory), intent(in) :: self
             real(dp), intent(in) :: tr
             real(dp), dimension(:), intent(out) :: state
+      ! internal
+            character(len=*), parameter :: this_procedure = 'fourier_reconstruct'
+            character(len=128) :: msg
             real(dp) :: ramp, q, c, s, tt
             integer :: k, n
-            if (self%nk < 0) call nek_stop_error('No Fourier series: nothing recorded.',
-     &         this_submodule, 'fourier_reconstruct')
+            if (self%nk < 0) then
+               msg = 'No Fourier series: nothing recorded.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             n = self%fields%nloc
             tt = self%period
             ramp = tr/tt
@@ -339,18 +349,18 @@
 
          subroutine free_series(self)
             type(nek_fourier_trajectory), intent(inout) :: self
-            if (allocated(self%a)) deallocate (self%a)
-            if (allocated(self%b)) deallocate (self%b)
-            if (allocated(self%drift)) deallocate (self%drift)
-            if (allocated(self%slope)) deallocate (self%slope)
+            if (allocated(self%a))      deallocate (self%a)
+            if (allocated(self%b))      deallocate (self%b)
+            if (allocated(self%drift))  deallocate (self%drift)
+            if (allocated(self%slope))  deallocate (self%slope)
             if (allocated(self%energy)) deallocate (self%energy)
-            if (allocated(self%win)) deallocate (self%win)
-            if (allocated(self%wc)) deallocate (self%wc)
-            if (allocated(self%ws)) deallocate (self%ws)
+            if (allocated(self%win))    deallocate (self%win)
+            if (allocated(self%wc))     deallocate (self%wc)
+            if (allocated(self%ws))     deallocate (self%ws)
             if (allocated(self%ustart)) deallocate (self%ustart)
-            if (allocated(self%scr)) deallocate (self%scr)
-            if (allocated(self%ra)) deallocate (self%ra, self%rb, self%qa, self%qb)
-            if (allocated(self%probe)) deallocate (self%probe)
+            if (allocated(self%scr))    deallocate (self%scr)
+            if (allocated(self%ra))     deallocate (self%ra, self%rb, self%qa, self%qb)
+            if (allocated(self%probe))  deallocate (self%probe)
          end subroutine free_series
 
          module subroutine fourier_outpost(self, prefix)
@@ -361,11 +371,13 @@
             character(len=*), intent(in) :: prefix
       ! internal
             character(len=*), parameter :: this_procedure = 'fourier_outpost'
+            character(len=256) :: msg
             character(len=2) :: p2
             character(len=3) :: pfc, pfs, pfd, pfl
-            integer :: k, iu
+            integer :: k, iunit
             if (self%nk < 0) then
-               call nek_log_warning('No Fourier series to outpost.', this_submodule, this_procedure)
+               msg = 'No Fourier series to outpost.'
+               call nek_log_warning(msg, this_module, this_procedure)
                return
             end if
             p2 = prefix(1:min(2, len(prefix)))
@@ -374,7 +386,8 @@
             call set_fldindex(pfs, 1, delete_old=.true.)
             call set_fldindex(pfd, 1, delete_old=.true.)
             call set_fldindex(pfl, 1, delete_old=.true.)
-            call nek_log_message('Outposting the Fourier base flow.', this_submodule, this_procedure)
+            msg = 'Outposting the Fourier base flow.'
+            call nek_log_message(msg, this_module, this_procedure)
             call outpost_state(self%fields, self%a(:, 0), pfc)
             do k = 1, self%nk
                call outpost_state(self%fields, self%a(:, k), pfc)
@@ -384,20 +397,20 @@
             call outpost_state(self%fields, self%slope, pfl)
             call self%grid%write_file(trim(prefix)//'_dt.txt')
             if (nid == 0) then
-               open (newunit=iu, file=trim(prefix)//'_fourier.txt', status='replace', action='write')
-               write (iu, '(A)') '# Fourier base flow: '//trim(self%fields%describe())
-               write (iu, '(A)') '# files: '//pfc//' a_0..a_nk, '//pfs//' b_1..b_nk, '//pfd//' r, '//pfl//' d'
-               write (iu, '(A,ES24.16)') 'period   ', self%period
-               write (iu, '(A,I0)') 'nsteps   ', self%grid%n
-               write (iu, '(A,L1)') 'uniform  ', self%grid%is_uniform()
-               write (iu, '(A,I0)') 'nk       ', self%nk
-               write (iu, '(A,ES24.16)') 'err      ', self%err_est
-               write (iu, '(A,ES24.16)') 'quad_err ', self%quad_err
-               write (iu, '(A)') '# k  E_k'
+               open (newunit=iunit, file=trim(prefix)//'_fourier.txt', status='replace', action='write')
+               write (iunit, '(A)') '# Fourier base flow: '//trim(self%fields%describe())
+               write (iunit, '(A)') '# files: '//pfc//' a_0..a_nk, '//pfs//' b_1..b_nk, '//pfd//' r, '//pfl//' d'
+               write (iunit, '(A,ES24.16)') 'period   ', self%period
+               write (iunit, '(A,I0)') 'nsteps   ', self%grid%n
+               write (iunit, '(A,L1)') 'uniform  ', self%grid%is_uniform()
+               write (iunit, '(A,I0)') 'nk       ', self%nk
+               write (iunit, '(A,ES24.16)') 'err      ', self%err_est
+               write (iunit, '(A,ES24.16)') 'quad_err ', self%quad_err
+               write (iunit, '(A)') '# k  E_k'
                do k = 0, self%kmax
-                  write (iu, '(I4,1X,ES24.16)') k, self%energy(k)
+                  write (iunit, '(I4,1X,ES24.16)') k, self%energy(k)
                end do
-               close (iu)
+               close (iunit)
             end if
          end subroutine fourier_outpost
 
@@ -407,26 +420,32 @@
             real(dp), dimension(:), intent(in) :: state
             character(len=3), intent(in) :: pfx
             real(dp), allocatable :: wx(:), wy(:), wz(:), wp(:), wt(:, :)
-            integer :: c, i0, i1
-            allocate (wx(lx1*ly1*lz1*lelv), wy(lx1*ly1*lz1*lelv), wz(lx1*ly1*lz1*lelv))
-            allocate (wp(lx2*ly2*lz2*lelv), wt(lx1*ly1*lz1*lelt, ldimt))
+            integer :: c, i0, i1, ic
+            allocate (wx(lv), wy(lv), wz(lv))
+            allocate (wp(lp), wt(lt, ldimt))
             wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
             do c = 1, fs%ncomp
                i0 = fs%offs(c) + 1
                i1 = fs%offs(c) + fs%lens(c)
                select case (c)
                case (1)
+                  ! vx
                   wx(1:fs%lens(c)) = state(i0:i1)
                case (2)
+                  ! vy
                   wy(1:fs%lens(c)) = state(i0:i1)
                case (3:)
                   if (c == 3 .and. fs%nvel == 3) then
+                     ! vz ...
                      wz(1:fs%lens(c)) = state(i0:i1)
                   else
-                     wt(1:fs%lens(c), fs%scalars(c - fs%nvel)) = state(i0:i1)
+                     ! or the scalar fields
+                     ic = c - fs%nvel
+                     wt(1:fs%lens(c), fs%scalars(ic)) = state(i0:i1)
                   end if
                end select
             end do
+            ! pressure is zero, but is needed for outpost
             call outpost(wx, wy, wz, wp, wt, pfx)
          end subroutine outpost_state
 
@@ -514,15 +533,15 @@
             integer :: l, p, m, np
             np = size(tn)
             do l = 1, np
-               dw(l) = 0.0_dp
-               do p = 1, np
-                  if (p == l) cycle
-                  term = 1.0_dp/(tn(l) - tn(p))
-                  do m = 1, np
-                     if (m /= l .and. m /= p) term = term*(x - tn(m))/(tn(l) - tn(m))
-                  end do
-                  dw(l) = dw(l) + term
+            dw(l) = 0.0_dp
+            do p = 1, np
+               if (p == l) cycle
+               term = 1.0_dp/(tn(l) - tn(p))
+               do m = 1, np
+                  if (m /= l .and. m /= p) term = term*(x - tn(m))/(tn(l) - tn(m))
                end do
+               dw(l) = dw(l) + term
+            end do
             end do
          end subroutine lagrange_derivative_weights
 

@@ -223,7 +223,7 @@
 
       ! Replay: state and recorded dt of each step.
                   time = 0.0_dp
-                  do istep = 1, self%orbit%nsteps()
+                  do istep = 1, self%orbit%get_nsteps()
                      call self%orbit%install(istep)
                      call nek_advance_2Dh_axisym(self%alpha)
                   end do
@@ -292,7 +292,7 @@
             call log_setting('alpha', self%alpha, SRC_USR, m, p)
             call log_setting('orbit', origin, SRC_NONE, m, p)
             call log_setting('period T', self%tau, SRC_NONE, m, p)
-            call log_setting('nsteps', self%orbit%nsteps(), SRC_NONE, m, p)
+            call log_setting('nsteps', self%orbit%get_nsteps(), SRC_NONE, m, p)
          end subroutine log_orbit
 
       end submodule floquet_operator_2Dh

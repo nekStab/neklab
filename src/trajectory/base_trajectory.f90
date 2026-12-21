@@ -36,20 +36,24 @@
             logical, optional, intent(in) :: count_stats
       ! internal
             character(len=*), parameter :: this_procedure = 'grid_push'
+            character(len=256) :: msg
             real(dp), allocatable :: tmp(:)
             integer :: nold
             if (.not. allocated(self%dts)) call self%reset()
-            if (self%closed) call nek_stop_error('The time grid is closed: reset it first.',
-     &         this_module, this_procedure)
-            if (dtk <= 0.0_dp) call nek_stop_error('Time step must be positive.',
-     &         this_module, this_procedure)
+            if (self%closed) then
+               msg = 'The time grid is closed: reset it first.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (dtk <= 0.0_dp) then
+               msg = 'Time step must be positive.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+      ! Grow the arrays if needed.
             nold = size(self%dts)
             if (self%n + 1 > nold) then
-               allocate (tmp(2*nold))
-               tmp(1:nold) = self%dts
+               allocate (tmp(2*nold));   tmp(1:nold) = self%dts
                call move_alloc(tmp, self%dts)
-               allocate (tmp(0:2*nold))
-               tmp(0:nold) = self%tk
+               allocate (tmp(0:2*nold)); tmp(0:nold) = self%tk
                call move_alloc(tmp, self%tk)
             end if
             self%n = self%n + 1
@@ -89,13 +93,13 @@
             end if
          end subroutine grid_close
 
-         integer module function grid_nsteps(self) result(n)
+         integer module function grid_get_nsteps(self) result(n)
             class(nek_time_grid), intent(in) :: self
             n = self%n
-         end function grid_nsteps
+         end function grid_get_nsteps
 
          real(dp) module function grid_get_dt(self, k) result(dtk)
-      !! Step consumed by step k, k = 1 .. n.
+      !! Timestep by index k
             class(nek_time_grid), intent(in) :: self
             integer, intent(in) :: k
             character(len=128) :: msg
@@ -107,7 +111,7 @@
          end function grid_get_dt
 
          real(dp) module function grid_get_t(self, k) result(t_k)
-      !! Time t_k = dt_1 + ... + dt_k, k = 0 .. n.
+      !! Time t_k by index k
             class(nek_time_grid), intent(in) :: self
             integer, intent(in) :: k
             character(len=128) :: msg
@@ -139,21 +143,21 @@
             class(nek_time_grid), intent(in) :: self
             character(len=*), intent(in) :: fname
             character(len=*), parameter :: this_procedure = 'grid_write_file'
-            integer :: iu, k, ios
+            integer :: iunit, k, iostat
             if (nid /= 0) return
-            open (newunit=iu, file=trim(fname), status='replace', action='write', iostat=ios)
-            if (ios /= 0) then
+            open (newunit=iunit, file=trim(fname), status='replace', action='write', iostat=iostat)
+            if (iostat /= 0) then
                call nek_log_warning('Could not open '//trim(fname)//'; skipped.', this_module, this_procedure)
                return
             end if
-            write (iu, '(A)') '# neklab trajectory: time steps'
-            write (iu, '(A,I0,A,ES24.16)') '# nsteps = ', self%n, '   T = ', self%tk(self%n)
-            write (iu, '(A)') '# state k is the state at t_{k-1}, entering step k'
-            write (iu, '(A)') '#      k                  t_{k-1}                     dt_k'
+            write (iunit, '(A)') '# neklab trajectory: time steps'
+            write (iunit, '(A,I0,A,ES24.16)') '# nsteps = ', self%n, '   T = ', self%tk(self%n)
+            write (iunit, '(A)') '# state k is the state at t_{k-1}, entering step k'
+            write (iunit, '(A)') '#      k                  t_{k-1}                     dt_k'
             do k = 1, self%n
-               write (iu, '(I8,2(1X,ES24.16))') k, self%tk(k - 1), self%dts(k)
+               write (iunit, '(I8,2(1X,ES24.16))') k, self%tk(k - 1), self%dts(k)
             end do
-            close (iu)
+            close (iunit)
          end subroutine grid_write_file
 
       !====================================================================
@@ -216,21 +220,26 @@
       !! Nek arrays -> state.
             class(nek_field_set), intent(in) :: self
             real(dp), dimension(:), intent(out) :: state
-            integer :: c, i0, i1
+            integer :: c, i0, i1, ic
             call check_state_size(self, size(state), 'fs_gather')
             do c = 1, self%ncomp
                i0 = self%offs(c) + 1
                i1 = self%offs(c) + self%lens(c)
                select case (c)
                case (1)
+                  ! vx
                   call copy(state(i0:i1), vx, self%lens(c))
                case (2)
+                  ! vy
                   call copy(state(i0:i1), vy, self%lens(c))
                case (3:)
                   if (c == 3 .and. self%nvel == 3) then
+                     ! vz ...
                      call copy(state(i0:i1), vz, self%lens(c))
                   else
-                     call copy(state(i0:i1), t(1, 1, 1, 1, self%scalars(c - self%nvel)), self%lens(c))
+                     ! or the scalar fields
+                     ic = c - self%nvel
+                     call copy(state(i0:i1), t(1, 1, 1, 1, self%scalars(ic)), self%lens(c))
                   end if
                end select
             end do
@@ -240,21 +249,26 @@
       !! state -> Nek arrays.
             class(nek_field_set), intent(in) :: self
             real(dp), dimension(:), intent(in) :: state
-            integer :: c, i0, i1
+            integer :: c, i0, i1, ic
             call check_state_size(self, size(state), 'fs_scatter')
             do c = 1, self%ncomp
                i0 = self%offs(c) + 1
                i1 = self%offs(c) + self%lens(c)
                select case (c)
                case (1)
+                  ! vx
                   call copy(vx, state(i0:i1), self%lens(c))
                case (2)
+                  ! vy
                   call copy(vy, state(i0:i1), self%lens(c))
                case (3:)
                   if (c == 3 .and. self%nvel == 3) then
+                     ! vz ...
                      call copy(vz, state(i0:i1), self%lens(c))
                   else
-                     call copy(t(1, 1, 1, 1, self%scalars(c - self%nvel)), state(i0:i1), self%lens(c))
+                     ! or the scalar fields
+                     ic = c - self%nvel
+                     call copy(t(1, 1, 1, 1, self%scalars(ic)), state(i0:i1), self%lens(c))
                   end if
                end select
             end do
@@ -326,12 +340,14 @@
             self%label = label
             call self%fields%init(scalars)
             self%mem_budget_mb = optval(mem_budget_mb, bf_mem_budget_mb_default)
-            if (self%mem_budget_mb <= 0.0_dp) call nek_stop_error('The memory budget must be positive.',
-     &         this_module, this_procedure)
+            if (self%mem_budget_mb <= 0.0_dp) then
+               msg = 'The memory budget must be positive.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             if (allocated(self%work)) deallocate (self%work)
             allocate (self%work(self%fields%nloc))
 
-            write (msg, '(A,A,A,A)') trim(self%label), ': fields ', trim(self%fields%describe()), '.'
+            msg = trim(self%label)//': fields '//trim(self%fields%describe())//'.'
             call nek_log_message(msg, this_module, this_procedure)
             write (msg, '(A,F10.3,A,F10.1,A,I0,A)') '   one state: ', self%fields%state_bytes()/1024.0_dp**2,
      &         ' MB per rank (largest), budget ', self%mem_budget_mb, ' MB = ',
@@ -362,14 +378,23 @@
             integer, optional, intent(in) :: nsteps_est
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_begin'
-            if (.not. self%fields%is_set()) call nek_stop_error('Trajectory used before its init.',
-     &         this_module, this_procedure)
-            if (self%replaying) call nek_stop_error('Cannot record during a replay.',
-     &         this_module, this_procedure)
-            if (period <= 0.0_dp) call nek_stop_error('The period must be positive.',
-     &         this_module, this_procedure)
-            if (self%recording) call nek_log_warning('Unfinished recording dropped.',
-     &         this_module, this_procedure)
+            character(len=256) :: msg
+            if (.not. self%fields%is_set()) then
+               msg = 'Trajectory used before its init.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%replaying) then
+               msg = 'Cannot record during a replay.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (period <= 0.0_dp) then
+               msg = 'The period must be positive.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%recording) then
+               msg = 'Unfinished recording dropped.'
+               call nek_log_warning(msg, this_module, this_procedure)
+            end if
             self%is_ready = .false.
             if (allocated(self%x_tag)) deallocate (self%x_tag)
             call self%grid%reset()
@@ -383,11 +408,17 @@
          module subroutine traj_before_step(self)
       !! Record the state entering the next step. Call just before the step.
             class(nek_trajectory), intent(inout) :: self
+      ! internal
             character(len=*), parameter :: this_procedure = 'traj_before_step'
-            if (.not. self%recording) call nek_stop_error('before_step outside a recording.',
-     &         this_module, this_procedure)
-            if (self%pending) call nek_stop_error('before_step twice without after_step.',
-     &         this_module, this_procedure)
+            character(len=256) :: msg
+            if (.not. self%recording) then
+               msg = 'before_step outside a recording.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%pending) then
+               msg = 'before_step twice without after_step.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             call self%fields%gather(self%work)
             call self%rec_sample(self%nstates + 1, self%grid%duration(), self%work)
             self%nstates = self%nstates + 1
@@ -399,9 +430,13 @@
       !! count_stats = .false. for steps not sized by the CFL (landing).
             class(nek_trajectory), intent(inout) :: self
             logical, optional, intent(in) :: count_stats
+      ! internal
             character(len=*), parameter :: this_procedure = 'traj_after_step'
-            if (.not. self%pending) call nek_stop_error('after_step without before_step.',
-     &         this_module, this_procedure)
+            character(len=256) :: msg
+            if (.not. self%pending) then
+               msg = 'after_step without before_step.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             call self%grid%push(dt, count_stats)
             self%pending = .false.
          end subroutine traj_after_step
@@ -416,12 +451,18 @@
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_finish'
             character(len=256) :: msg
-            if (.not. self%recording) call nek_stop_error('finish outside a recording.',
-     &         this_module, this_procedure)
-            if (self%pending) call nek_stop_error('finish between before_step and after_step.',
-     &         this_module, this_procedure)
-            if (self%grid%n < 1 .or. self%nstates /= self%grid%n) call nek_stop_error(
-     &         'No complete step recorded.', this_module, this_procedure)
+            if (.not. self%recording) then
+               msg = 'finish outside a recording.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%pending) then 
+               msg = 'finish between before_step and after_step.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%grid%n < 1 .or. self%nstates /= self%grid%n) then
+               msg = 'No complete step recorded.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             call self%fields%gather(self%work)
             call self%rec_sample(self%nstates + 1, self%grid%duration(), self%work)
             self%nstates = self%nstates + 1
@@ -445,13 +486,21 @@
       !! Saves param(12), which install overwrites.
             class(nek_trajectory), intent(inout) :: self
             logical, optional, intent(in) :: reverse
+      ! internal
             character(len=*), parameter :: this_procedure = 'traj_replay_start'
-            if (.not. self%is_ready) call nek_stop_error('Nothing recorded to replay.',
-     &         this_module, this_procedure)
-            if (self%recording) call nek_stop_error('Cannot replay during a recording.',
-     &         this_module, this_procedure)
-            if (self%replaying) call nek_stop_error('Replay already started.',
-     &         this_module, this_procedure)
+            character(len=256) :: msg
+            if (.not. self%is_ready) then
+               msg = 'Nothing recorded to replay.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%recording) then
+               msg = 'Cannot replay during a recording.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            if (self%replaying) then
+               msg = 'Replay already started.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             self%reversed = optval(reverse, .false.)
             self%p12_save = param(12)
             self%replaying = .true.
@@ -462,10 +511,14 @@
       !! Base flow and forced time step of replay step n (n > N wraps around).
             class(nek_trajectory), intent(inout) :: self
             integer, intent(in) :: n
+      ! internal
             character(len=*), parameter :: this_procedure = 'traj_install'
+            character(len=256) :: msg
             integer :: m, k
-            if (.not. self%replaying) call nek_stop_error('install outside a replay.',
-     &         this_module, this_procedure)
+            if (.not. self%replaying) then
+               msg = 'install outside a replay.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             m = self%step_of(n)
             k = self%state_of(n)
             call self%state_at(k, self%grid%get_t(k - 1), self%work)
@@ -576,7 +629,7 @@
             class(nek_trajectory), intent(in) :: self
             character(len=*), parameter :: this_procedure = 'traj_summary'
             character(len=256) :: msg
-            write (msg, '(A,A,A)') trim(self%label), ': ', trim(self%fields%describe())
+            msg = trim(self%label)//': '//trim(self%fields%describe())
             call nek_log_message(msg, this_module, this_procedure)
             if (.not. self%is_ready) then
                call nek_log_message('   nothing recorded', this_module, this_procedure)
@@ -632,8 +685,10 @@
             integer :: nl, iland
             logical :: rec, landing
 
-            if (period <= 0.0_dp) call nek_stop_error('The period must be positive.',
-     &         this_module, this_procedure)
+            if (period <= 0.0_dp) then
+               msg  = 'The period must be positive.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
             rec = present(traj)
             p12 = param(12)
 
@@ -644,9 +699,8 @@
                   write (msg, '(A,ES15.8,A,I0,A,ES15.8,A,ES15.8)') 'Fixed dt = ', dt, ': ', nsteps,
      &               ' steps span ', nsteps*dt, ', not T = ', period
                   call nek_log_message(msg, this_module, this_procedure)
-                  call nek_stop_error('A fixed time step must divide the period. Use '//
-     &               'recompute_dt = .true. (dt = T/nsteps) or a variable time step.',
-     &               this_module, this_procedure)
+                  msg = 'A fixed time step must divide the period. Use recompute_dt = .true. or variable_dt = .true.'
+                  call nek_stop_error(msg, this_module, this_procedure)
                end if
                time = 0.0_dp
                do istep = 1, nsteps
@@ -659,8 +713,10 @@
       ! ---- variable dt, landing on T
                nl = optval(n_land, bf_n_land_default)
                lf = optval(land_factor, bf_land_factor_default)
-               if (nl < 1 .or. lf <= 0.0_dp) call nek_stop_error('n_land >= 1 and '//
-     &            'land_factor > 0 required.', this_module, this_procedure)
+               if (nl < 1 .or. lf <= 0.0_dp) then
+                  msg = 'n_land >= 1 and land_factor > 0 required.'
+                  call nek_stop_error(msg, this_module, this_procedure)
+               end if
                time = 0.0_dp
                istep = 0
                landing = .false.

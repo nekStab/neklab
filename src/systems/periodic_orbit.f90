@@ -179,7 +179,7 @@
      &            this_module, this_procedure)
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
-               nst = self%bf%nsteps()
+               nst = self%bf%get_nsteps()
                allocate(vec_rst); call vec_rst%init()
                do irst = 1, nrst
                   istep = nst + irst
@@ -245,7 +245,7 @@
                atol = param(22)
                ptol = max(self%opts%ptol_min_par, atol * self%opts%newton_tol_factor)
                vtol = max(self%opts%vtol_min_par, atol * self%opts%newton_tol_factor * self%opts%p2v_factor)
-               nst = self%bf%nsteps()
+               nst = self%bf%get_nsteps()
 
       ! Base flow of the first step: sizes the solver setup (CFL). The time
       ! steps themselves are forced by install at every step.

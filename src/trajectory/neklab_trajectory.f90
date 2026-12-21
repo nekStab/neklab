@@ -38,7 +38,7 @@
       !!--------------------------------------------------------------------
       !!
       !!    call traj%replay_start(reverse)
-      !!    do n = 1, traj%nsteps()
+      !!    do n = 1, traj%get_nsteps()
       !!       call traj%install(n)              ! base flow + forced dt of step n
       !!       call nek_advance()
       !!    end do
@@ -141,7 +141,7 @@
             procedure, pass(self), public :: reset => grid_reset
             procedure, pass(self), public :: push => grid_push
             procedure, pass(self), public :: close => grid_close
-            procedure, pass(self), public :: nsteps => grid_nsteps
+            procedure, pass(self), public :: get_nsteps => grid_get_nsteps
             procedure, pass(self), public :: get_dt => grid_get_dt
             procedure, pass(self), public :: get_t => grid_get_t
             procedure, pass(self), public :: duration => grid_duration
@@ -232,7 +232,7 @@
             procedure, pass(self), public :: step_of => traj_step_of
             procedure, pass(self), public :: state_of => traj_state_of
       ! queries and housekeeping
-            procedure, pass(self), public :: nsteps => traj_nsteps
+            procedure, pass(self), public :: get_nsteps => traj_nsteps
             procedure, pass(self), public :: get_period => traj_get_period
             procedure, pass(self), public :: matches => traj_matches
             procedure, pass(self), public :: clear => traj_clear
@@ -240,12 +240,12 @@
       ! hook, no-op by default: an extension may prefetch storage
             procedure, pass(self), public :: replay_hook => traj_replay_hook
       ! storage, provided by the extensions
-            procedure(traj_rec_init), pass(self), deferred, public :: rec_init
+            procedure(traj_rec_init),   pass(self), deferred, public :: rec_init
             procedure(traj_rec_sample), pass(self), deferred, public :: rec_sample
-            procedure(traj_rec_close), pass(self), deferred, public :: rec_close
-            procedure(traj_state_at), pass(self), deferred, public :: state_at
-            procedure(traj_release), pass(self), deferred, public :: release
-            procedure(traj_outpost), pass(self), deferred, public :: outpost
+            procedure(traj_rec_close),  pass(self), deferred, public :: rec_close
+            procedure(traj_state_at),   pass(self), deferred, public :: state_at
+            procedure(traj_release),    pass(self), deferred, public :: release
+            procedure(traj_outpost),    pass(self), deferred, public :: outpost
          end type nek_trajectory
 
          abstract interface
@@ -322,6 +322,7 @@
             character(len=256) :: scratch_dir = '.'
             real(dp), allocatable :: buf(:, :)
          contains
+      ! Mandatory TBP
             procedure, pass(self), public :: init => snap_init
             procedure, pass(self), public :: rec_init => snap_rec_init
             procedure, pass(self), public :: rec_sample => snap_rec_sample
@@ -329,6 +330,7 @@
             procedure, pass(self), public :: state_at => snap_state_at
             procedure, pass(self), public :: release => snap_release
             procedure, pass(self), public :: outpost => snap_outpost
+      ! Additional helpers
             procedure, pass(self), public :: chunk_of => snap_chunk_of
             procedure, pass(self), public :: slot_of => snap_slot_of
             procedure, pass(self), public :: chunk_file => snap_chunk_file
@@ -371,6 +373,7 @@
             integer :: nlast = -1
       !! Index of the last sample (0-based).
          contains
+      ! Mandatory TBP
             procedure, pass(self), public :: init => fourier_init
             procedure, pass(self), public :: rec_init => fourier_rec_init
             procedure, pass(self), public :: rec_sample => fourier_rec_sample
@@ -378,6 +381,7 @@
             procedure, pass(self), public :: state_at => fourier_state_at
             procedure, pass(self), public :: release => fourier_release
             procedure, pass(self), public :: outpost => fourier_outpost
+      ! Additional helpers
             procedure, pass(self), public :: reconstruct => fourier_reconstruct
          end type nek_fourier_trajectory
 
@@ -405,9 +409,9 @@
                logical, optional, intent(in) :: strict
             end subroutine grid_close
 
-            integer module function grid_nsteps(self) result(n)
+            integer module function grid_get_nsteps(self) result(n)
                class(nek_time_grid), intent(in) :: self
-            end function grid_nsteps
+            end function grid_get_nsteps
 
             real(dp) module function grid_get_dt(self, k) result(dtk)
                class(nek_time_grid), intent(in) :: self

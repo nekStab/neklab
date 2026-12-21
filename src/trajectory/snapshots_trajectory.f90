@@ -33,7 +33,7 @@
          implicit none
          include "SIZE"
          include "TOTAL"
-         character(len=*), parameter :: this_submodule = 'snapshots_trajectory'
+         character(len=*), parameter :: this_module = 'snapshots_trajectory'
          integer, parameter :: lbuf_min = 4
          integer, parameter :: cap_init = 64
          integer, parameter :: file_magic = 20261217
@@ -83,12 +83,12 @@
 
             write (msg, '(A,I0,A,A,A)') '   chunk: ', self%lbuf, ' states; scratch: ',
      &         trim(self%scratch_dir)//'/'//trim(self%stem), '.c*.r*'
-            call nek_log_message(msg, this_submodule, this_procedure)
+            call nek_log_message(msg, this_module, this_procedure)
             if (self%ignore_disk_limit) then
-               call nek_log_message('   disk limit: ignored', this_submodule, this_procedure)
+               call nek_log_message('   disk limit: ignored', this_module, this_procedure)
             else
                write (msg, '(A,F10.1,A)') '   disk limit: ', self%disk_max_gb, ' GB (all ranks)'
-               call nek_log_message(msg, this_submodule, this_procedure)
+               call nek_log_message(msg, this_module, this_procedure)
             end if
          end subroutine snap_init
 
@@ -134,7 +134,7 @@
             real(dp) :: need
 
             if (self%lbuf < 1) call nek_stop_error('Snapshot storage used before its init.',
-     &         this_submodule, this_procedure)
+     &         this_module, this_procedure)
             call delete_files(self)
             self%nsteps_est = nsteps_est
             self%ichunk = 1
@@ -158,7 +158,7 @@
                need = self%disk_gb(nsteps_est + 1)
                write (msg, '(A,I0,A,I0,A,F10.2,A)') 'Expected ', nsteps_est + 1, ' states > ',
      &            self%lbuf, ' in memory: about ', need, ' GB of scratch files (all ranks).'
-               call nek_log_information(msg, this_submodule, this_procedure)
+               call nek_log_information(msg, this_module, this_procedure)
                call check_disk(self, need, 'expected')
             end if
          end subroutine snap_rec_init
@@ -199,7 +199,7 @@
             if (self%nchunk > 1) call write_chunk(self)
             write (msg, '(A,I0,A,I0,A,F10.3,A)') 'Stored ', self%nstates, ' states in ', self%nchunk,
      &         ' chunk(s), ', self%written_gb, ' GB on disk (all ranks).'
-            call nek_log_debug(msg, this_submodule, this_procedure)
+            call nek_log_debug(msg, this_module, this_procedure)
          end subroutine snap_rec_close
 
       !====================================================================
@@ -238,12 +238,12 @@
             class(nek_snapshot_trajectory), intent(inout) :: self
             character(len=*), intent(in) :: prefix
             if (.not. self%is_ready) then
-               call nek_log_warning('No trajectory to outpost.', this_submodule, 'snap_outpost')
+               call nek_log_warning('No trajectory to outpost.', this_module, 'snap_outpost')
                return
             end if
             call self%grid%write_file(trim(prefix)//'_dt.txt')
             call nek_log_message('Time grid written to '//trim(prefix)//'_dt.txt',
-     &         this_submodule, 'snap_outpost')
+     &         this_module, 'snap_outpost')
          end subroutine snap_outpost
 
       !====================================================================
@@ -258,10 +258,10 @@
             if (self%ignore_disk_limit .or. gb <= self%disk_max_gb) return
             write (msg, '(A,A,F10.2,A,F10.2,A)') trim(what), ' scratch files: ', gb,
      &         ' GB > disk limit ', self%disk_max_gb, ' GB (all ranks).'
-            call nek_log_message(msg, this_submodule, 'check_disk')
+            call nek_log_message(msg, this_module, 'check_disk')
             call nek_stop_error('The snapshot trajectory does not fit the disk limit. Use '//
      &         'baseflow_mode = BF_FOURIER, raise the memory budget or the disk limit, '//
-     &         'or set the flag that ignores the disk limit.', this_submodule, 'check_disk')
+     &         'or set the flag that ignores the disk limit.', this_module, 'check_disk')
          end subroutine check_disk
 
          subroutine write_chunk(self)
@@ -283,19 +283,19 @@
             end if
             if (iglmax(abs(ios), 1) /= 0) then
                call nek_stop_error('Could not write the scratch file '//trim(fname)//
-     &            ' (or the same file on another rank).', this_submodule, this_procedure)
+     &            ' (or the same file on another rank).', this_module, this_procedure)
             end if
             self%nwritten = max(self%nwritten, self%ichunk)
             self%written_gb = self%written_gb + self%disk_gb(self%nres)
             if (.not. self%spill_logged) then
                write (msg, '(A,I0,A,A)') 'Trajectory exceeds the memory budget: chunks of ',
      &            self%lbuf, ' states go to ', trim(self%scratch_dir)
-               call nek_log_information(msg, this_submodule, this_procedure)
+               call nek_log_information(msg, this_module, this_procedure)
                self%spill_logged = .true.
             end if
             write (msg, '(A,I0,A,I0,A,F10.3,A)') 'Chunk ', self%ichunk, ' written (', self%nres,
      &         ' states), ', self%written_gb, ' GB so far.'
-            call nek_log_debug(msg, this_submodule, this_procedure)
+            call nek_log_debug(msg, this_module, this_procedure)
             call check_disk(self, self%written_gb, 'written')
          end subroutine write_chunk
 
@@ -311,7 +311,7 @@
             integer, external :: iglmax
             if (c < 1 .or. c > self%nwritten) then
                write (msg, '(A,I0,A,I0,A)') 'Chunk ', c, ' is not on disk (', self%nwritten, ' written).'
-               call nek_stop_error(msg, this_submodule, this_procedure)
+               call nek_stop_error(msg, this_module, this_procedure)
             end if
             fname = self%chunk_file(c)
             nres = 0
@@ -329,7 +329,7 @@
             if (iglmax(abs(ios), 1) /= 0) then
                call nek_stop_error('Could not read the scratch file '//trim(fname)//
      &            ' (missing, foreign or truncated, here or on another rank).',
-     &            this_submodule, this_procedure)
+     &            this_module, this_procedure)
             end if
             self%ichunk = c
             self%nres = nres
