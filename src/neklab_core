@@ -1,0 +1,24 @@
+# objects of neklab core in build order
+neklab_vectors.o
+real_vectors.o
+real_extended_vectors.o
+complex_vectors.o
+neklab_logging.o
+neklab_nek_setup.o
+neklab_utils.o
+neklab_nek_forcing.o
+neklab_linops.o
+exponential_propagator.o
+exponential_propagator_temp.o
+resolvent.o
+neklab_trajectory.o
+base_trajectory.o
+snapshots_trajectory.o
+fourier_trajectory.o
+neklab_systems.o
+fixed_point_temp.o
+fixed_point.o
+periodic_orbit.o
+neklab_otd.o
+neklab_analysis.o
+neklab.o
