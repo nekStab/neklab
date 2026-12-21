@@ -53,8 +53,8 @@
             integer  :: baseflow_mode     = BF_SNAPSHOT
             integer  :: fourier_kmax      = 0          ! harmonics accumulated
             real(dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
-            logical  :: variable_dt       = .false.    ! variable time step (from the .par)
-            integer  :: n_land            = 0          ! variable dt: steps landing on T
+            integer  :: n_land            = 0
+            integer  :: land_factor       = 0.0_dp
             real(dp) :: bf_mem_budget_mb  = 0.0_dp     ! memory for the stored base flow, per rank
             real(dp) :: bf_disk_max_gb    = 0.0_dp     ! snapshots: scratch files, all ranks
             logical  :: outpost_BF        = .false.    ! output the baseflow to a file

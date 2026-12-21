@@ -68,8 +68,7 @@
       !! This module holds the declarations only: constants, types and the
       !! interfaces of their procedures. The code is in the submodules
       !!
-      !!    base_trajectory      time grid, field set, abstract trajectory,
-      !!                         run_period
+      !!    base_trajectory      time grid, field set, abstract trajectory
       !!    snapshot_trajectory  nek_snapshot_trajectory
       !!    fourier_trajectory   nek_fourier_trajectory
       !!
@@ -114,13 +113,7 @@
          integer, parameter, public :: bf_fourier_kmax_default = 32
          real(dp), parameter, public :: bf_fourier_tol_default = 1.0e-8_dp
 
-         public :: run_period
-         public :: nek_stepper
-
-         abstract interface
-            subroutine nek_stepper() ! One time step: nek_advance or similar
-            end subroutine nek_stepper
-         end interface
+         public :: check_landing
 
       !--------------------------------------------------------------------
       !-----     TIME GRID                                            -----
@@ -554,18 +547,6 @@
             module subroutine traj_summary(self)
                class(nek_trajectory), intent(in) :: self
             end subroutine traj_summary
-
-            module subroutine run_period(period, advance, traj, n_land, land_factor, nsteps_run)
-               real(dp), intent(in) :: period
-               procedure(nek_stepper) :: advance
-      !! nek_advance, or a variant of it.
-               class(nek_trajectory), optional, intent(inout) :: traj
-               integer, optional, intent(in) :: n_land
-      !! Default bf_n_land_default.
-               real(dp), optional, intent(in) :: land_factor
-      !! Default bf_land_factor_default.
-               integer, optional, intent(out) :: nsteps_run
-            end subroutine run_period
          end interface
 
       ! --> snapshot_trajectory.f90

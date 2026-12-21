@@ -16,11 +16,13 @@
             param(26) = opts%cfl_limit
             call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
             call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, p, recompute_dt)
-            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p,
-     &                      newton_tol_factor)
-            ! time step of the nonlinear run: the .par decides (param(12) > 0: variable), first init only
-            call set_option('variable dt', opts%variable_dt, param(12) > 0.0_dp, SRC_PAR, m, p, variable_dt)
+            call set_option('newton_tol_factor', opts%newton_tol_factor, 0.1_dp, SRC_DEFAULT, m, p, newton_tol_factor)
             call set_option('n_land', opts%n_land, bf_n_land_default, SRC_DEFAULT, m, p, n_land)
+            call set_option('land_factor', opts%land_factor, bf_land_factor_default, SRC_DEFAULT, m, p, land_factor)
+            if (opts%n_land < 1 .or. opts%land_factor <= 0.0_dp) then
+               msg = 'n_land >= 1 and land_factor > 0 required.'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
 
             ! base flow of the linearised runs (the mode goes back to BF_SNAPSHOT when omitted)
             call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, p, baseflow_mode, keep=.false.)
@@ -87,6 +89,7 @@
          character(len=128) :: msg
          real(dp) :: ptol, vtol
          integer :: nest
+         logical :: landing, rec
          procedure(nek_stepper) :: nek_advance
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
          select type (vec_in)
@@ -105,7 +108,7 @@
 
       ! Set appropriate tolerances and Nek status.
                call setup_nonlinear_solver(recompute_dt = self%opts%recompute_dt,
-     &                                     variable_dt  = self%opts%variable_dt,
+     &                                     variable_dt  = .true.,
      &                                     endtime      = vec_in%T,
      &                                     cfl_limit    = self%opts%cfl_limit,
      &                                     ptol         = ptol,
@@ -113,21 +116,44 @@
                write (msg, '(A,F9.6)') 'Current period estimate, T = ', vec_in%T
                call nek_log_message(msg, this_module, this_procedure)
 
-      ! Integrate one period and record it.
-               if (param(12) < 0.0_dp) then
-                  nest = nsteps
-               else
-                  nest = ceiling(vec_in%T/dt) + self%opts%n_land
-               end if
+      ! Initialise baseflow recoding
+               nest = ceiling(vec_in%T/dt) + self%opts%n_land
+               time = 0.0_dp
+               istep = 0; iland = 0
+               landing = .false.
                call jac%bf%begin(vec_in%T, nsteps_est=nest)
-               call run_period(vec_in%T, nek_advance, jac%bf, n_land=self%opts%n_land)
+               
+      ! Integrate one period and record
+               do while (lastep == 0 .and. time < vec_in%T)
+                  istep = istep + 1
+                  if (.not. landing .and. istep > 2) then
+                     ! adapt dt to land on T
+                     call check_landing(param(12), landing, time, vec_in%T, opts%nland, opts%land_factor)
+                  end if
 
-      ! Copy the final solution to vector; close the recording.
-               call nek2vec(vec_out, vx, vy, vz, pr, t)
+                  ! record fields
+                  call jac%bf%record_fields()
+                  
+                  ! step
+                  call nek_advance()
+
+                  ! record consumed time step
+                  call jac%bf%record_dt(count_stats=.not. landing)
+
+                  if (landing) then
+                     iland = iland + 1
+                     if (iland == n_land) lastep = 1
+                  end if
+               end do
+               
+      ! Close the baseflow recording and outpost if requested
                call jac%bf%finish(vec_in)
                if (self%opts%outpost_BF) call jac%bf%outpost('fbf')
 
-      ! f(X(T)) for the border of the Jacobian (vx, vy, vz hold X(T) here).
+      ! Copy the final solution to vector
+               call nek2vec(vec_out, vx, vy, vz, pr, t)
+
+      ! f(X(T)) for the border of the Jacobian (vx, vy, vz hold X(T) here)
                call compute_fdot(jac%fdot_end)
 
       ! Evaluate residual F(X) - X.
@@ -169,26 +195,42 @@
             character(len=*), parameter :: this_procedure = 'jac_compute_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
             character(len=128) :: msg
-            integer :: irst, nst
+            integer :: irst, itemp, nst
+            real(dp) :: rtmp
             procedure(nek_stepper) :: nek_advance
             select type(vec_out)
             type is (nek_ext_dvector)
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
-               if (.not. self%bf%replaying) call nek_stop_error('Restart steps outside a replay.',
-     &            this_module, this_procedure)
+
+               if (.not. self%bf%replaying) then
+                  msg = 'Restart steps outside a replay.'
+                  call nek_stop_error(msg, this_module, this_procedure)
+               end if
+               
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
-               nst = self%bf%get_nsteps()
+
+               itmp = nsteps; rtmp = time
+               call setup_nonlinear_solver(endtime      = time + nrst*dt,
+     &                                     recompute_dt = .false.,
+     &                                     silent       = .true.)
+               nsteps = itmp
                allocate(vec_rst); call vec_rst%init()
                do irst = 1, nrst
-                  istep = nst + irst
+                  istep = self%bf%get_nsteps() + irst
                   call self%bf%install(istep)
                   call nek_advance()
                   call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
                   call vec_out%save_rst(vec_rst, irst)
                end do
                call vec_rst%free(); deallocate(vec_rst)
+
+               ! Reset iteration count and time
+               istep = itmp; time  = rtmp
+               call setup_linear_solver(endtime      = time,
+     &                                  recompute_dt = .false.,
+     &                                  silent       = .true.)
             class default
                call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
             end select

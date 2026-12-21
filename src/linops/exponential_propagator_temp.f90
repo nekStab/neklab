@@ -157,26 +157,28 @@
             type is (nek_dvector)
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
+
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
+               
                ! We don't need to reset the end time but we do it to get a clean logfile
-               itmp = nsteps
-               rtmp = time
+               itmp = nsteps; rtmp = time
                call setup_linear_solver(endtime           = time + nrst*dt,
      &                                  recompute_dt      = .false.,
      &                                  solve_temperature = .true.,
      &                                  silent            = .true.)
                nsteps = itmp
                allocate(vec_rst); call vec_rst%init()
-               do istep = nsteps + 1, nsteps + nrst
+               do irst= 1, nrst
+                  istep = nsteps + irst
                   call nek_advance()
                   call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
-                  call vec_out%save_rst(vec_rst, istep - nsteps)
+                  call vec_out%save_rst(vec_rst, irst)
                end do
                call vec_rst%free(); deallocate(vec_rst)
+
                ! Reset iteration count and time
-               istep = itmp
-               time  = rtmp
+               istep = itmp; time  = rtmp
                call setup_linear_solver(endtime           = time,  
      &                                  recompute_dt      = .false.,
      &                                  solve_temperature = .true.,

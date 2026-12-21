@@ -9,6 +9,8 @@
          include "TOTAL"
          integer, parameter :: grid_init_size = 1024
 
+         public :: check_landing
+
       contains
 
       !====================================================================
@@ -369,13 +371,13 @@
       !     TRAJECTORY: RECORDING
       !====================================================================
 
-         module subroutine traj_begin(self, period, nsteps_est)
-      !! Start a recording over the horizon period. nsteps_est: expected
+         module subroutine traj_begin(self, period, nsteps_estimate)
+      !! Start a recording over the horizon period. nsteps_estimate: expected
       !! number of steps if known (fixed dt), otherwise an estimate or 0.
       !! Any earlier recording is dropped.
             class(nek_trajectory), intent(inout) :: self
             real(dp), intent(in) :: period
-            integer, optional, intent(in) :: nsteps_est
+            integer, optional, intent(in) :: nsteps_estimate
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_begin'
             character(len=256) :: msg
@@ -401,45 +403,45 @@
             self%nstates = 0
             self%period = period
             self%pending = .false.
-            call self%rec_init(max(0, optval(nsteps_est, 0)))
+            call self%rec_init(max(0, optval(nsteps_estimate, 0)))
             self%recording = .true.
          end subroutine traj_begin
 
-         module subroutine traj_before_step(self)
+         module subroutine traj_record_fields(self)
       !! Record the state entering the next step. Call just before the step.
             class(nek_trajectory), intent(inout) :: self
       ! internal
-            character(len=*), parameter :: this_procedure = 'traj_before_step'
+            character(len=*), parameter :: this_procedure = 'traj_record_fields'
             character(len=256) :: msg
             if (.not. self%recording) then
-               msg = 'before_step outside a recording.'
+               msg = 'record_fields outside a recording.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             if (self%pending) then
-               msg = 'before_step twice without after_step.'
+               msg = 'record_fields twice without record_dt.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             call self%fields%gather(self%work)
             call self%rec_sample(self%nstates + 1, self%grid%duration(), self%work)
             self%nstates = self%nstates + 1
             self%pending = .true.
-         end subroutine traj_before_step
+         end subroutine traj_record_fields
 
-         module subroutine traj_after_step(self, count_stats)
+         module subroutine traj_record_dt(self, count_stats)
       !! Record the step the step just took (Nek's dt). Call just after it.
       !! count_stats = .false. for steps not sized by the CFL (landing).
             class(nek_trajectory), intent(inout) :: self
             logical, optional, intent(in) :: count_stats
       ! internal
-            character(len=*), parameter :: this_procedure = 'traj_after_step'
+            character(len=*), parameter :: this_procedure = 'traj_record_dt'
             character(len=256) :: msg
             if (.not. self%pending) then
-               msg = 'after_step without before_step.'
+               msg = 'record_dt without record_fields.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             call self%grid%push(dt, count_stats)
             self%pending = .false.
-         end subroutine traj_after_step
+         end subroutine traj_record_dt
 
          module subroutine traj_finish(self, x0, strict)
       !! Close the recording: record the final state u(T) as state N+1, check
@@ -456,7 +458,7 @@
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             if (self%pending) then 
-               msg = 'finish between before_step and after_step.'
+               msg = 'finish between record_fields and record_dt.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             if (self%grid%n < 1 .or. self%nstates /= self%grid%n) then
@@ -645,111 +647,25 @@
             end if
          end subroutine traj_summary
 
-      !====================================================================
-      !     THE NONLINEAR TIME LOOP OVER ONE PERIOD
-      !====================================================================
-
-         module subroutine run_period(period, advance, traj, n_land, land_factor, nsteps_run)
-      !! Integrate from time = 0 to time = period with the time-step mode set by
-      !! the last setup_nonlinear_solver call, recording into traj if present.
-      !!
-      !!    fixed dt (param(12) < 0)     nsteps steps of dt. Only if nsteps*dt = T:
-      !!                                 otherwise a clean stop BEFORE the run
-      !!                                 (recompute_dt = .false. with a dt that
-      !!                                 does not divide T).
-      !!    variable dt (param(12) > 0)  CFL-driven steps; once T - time <=
-      !!                                 land_factor*dt, the remainder is split
-      !!                                 into n_land equal steps that end exactly
-      !!                                 at T. The landing steps are kept out of
-      !!                                 the dt statistics.
-      !!
-      !! The landing consumes exactly n_land steps by construction instead of
-      !! leaving the end to setdt: n_land equal steps add up to T only in exact
-      !! arithmetic, and a shortfall of one ulp would cost a whole extra step.
-      !! param(12) is restored on exit. Nek's nsteps is set to the steps taken.
-      !! The caller sets the initial condition and calls traj%begin before and
-      !! traj%finish after this routine.
-            real(dp), intent(in) :: period
-            procedure(nek_stepper) :: advance
-      !! nek_advance, or a variant of it.
-            class(nek_trajectory), optional, intent(inout) :: traj
-            integer, optional, intent(in) :: n_land
-      !! Default bf_n_land_default.
-            real(dp), optional, intent(in) :: land_factor
-      !! Default bf_land_factor_default.
-            integer, optional, intent(out) :: nsteps_run
+         subroutine check_landing(p12_dt, landing, time, t_target, nland, land_factor)
+            real(dp), intent(inout) :: p12_dt
+            logical,  intent(out) :: landing
+            real(dp), intent(in) :: time
+            real(dp), intent(in) :: t_target
+            integer , intent(in) :: nland
+            integer , intent(in) :: land_factor
       ! internal
-            character(len=*), parameter :: this_procedure = 'run_period'
-            character(len=256) :: msg
-            real(dp) :: p12, terr, trem, dtland, lf
-            integer :: nl, iland
-            logical :: rec, landing
-
-            if (period <= 0.0_dp) then
-               msg  = 'The period must be positive.'
-               call nek_stop_error(msg, this_module, this_procedure)
-            end if
-            rec = present(traj)
-            p12 = param(12)
-
-            if (p12 < 0.0_dp) then
-      ! ---- fixed dt
-               terr = abs(nsteps*dt - period)
-               if (nsteps < 1 .or. terr > bf_grid_rtol*max(1.0_dp, period)) then
-                  write (msg, '(A,ES15.8,A,I0,A,ES15.8,A,ES15.8)') 'Fixed dt = ', dt, ': ', nsteps,
-     &               ' steps span ', nsteps*dt, ', not T = ', period
-                  call nek_log_message(msg, this_module, this_procedure)
-                  msg = 'A fixed time step must divide the period. Use recompute_dt = .true. or variable_dt = .true.'
-                  call nek_stop_error(msg, this_module, this_procedure)
-               end if
-               time = 0.0_dp
-               do istep = 1, nsteps
-                  if (rec) call traj%before_step()
-                  call advance()
-                  if (rec) call traj%after_step()
-               end do
-               if (present(nsteps_run)) nsteps_run = nsteps
-            else
-      ! ---- variable dt, landing on T
-               nl = optval(n_land, bf_n_land_default)
-               lf = optval(land_factor, bf_land_factor_default)
-               if (nl < 1 .or. lf <= 0.0_dp) then
-                  msg = 'n_land >= 1 and land_factor > 0 required.'
-                  call nek_stop_error(msg, this_module, this_procedure)
-               end if
-               time = 0.0_dp
-               istep = 0
-               landing = .false.
-               iland = 0
-               do
-                  istep = istep + 1
-                  if (.not. landing .and. istep > 2) then
-                     trem = period - time
-                     if (trem <= lf*dt) then
-                        landing = .true.
-                        dtland = trem/real(nl, dp)
-                        param(12) = -dtland
-                        write (msg, '(A,I0,A,ES15.8,A,ES15.8,A)') 'Landing over ', nl,
-     &                     ' steps: dt = ', dtland, ' (was ', dt, ')'
-                        call nek_log_debug(msg, this_module, this_procedure)
-                     end if
-                  end if
-                  if (rec) call traj%before_step()
-                  call advance()
-                  if (rec) call traj%after_step(count_stats=.not. landing)
-                  if (landing) then
-                     iland = iland + 1
-                     if (iland == nl) exit
-                  else if (lastep /= 0) then
-                     exit   ! safety net: Nek ended the run before the landing
-                  end if
-               end do
-               nsteps = istep
-               if (present(nsteps_run)) nsteps_run = istep
-               write (msg, '(A,I0,A,ES12.5)') 'Ran ', istep, ' steps, T - time = ', period - time
+            real(dp) :: trem, dtland
+            trem = period - time
+            if (trem <= land_factor*dt) then
+               landing = .true.
+               dtland = trem/real(nland, dp)
+               p12_dt = -dtland
+               write (msg, '(A,I0,A,ES15.8,A,ES15.8,A)') 'Landing over ', nland,
+     &                    ' steps: dt = ', dtland, ' (was ', dt, ')'
                call nek_log_debug(msg, this_module, this_procedure)
             end if
-            param(12) = p12
-         end subroutine run_period
+            return            
+         end subroutine check_landing
 
       end submodule base_trajectory
