@@ -9,6 +9,7 @@
             call set_option('min values for vtol', opts%vtol_min_par, param(22), SRC_PAR, m, p)
 
          ! solver
+            call set_option('endtime', opts%endtime, param(10), SRC_PAR, m, p, endtime, vfmt='F20.8')
             call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
             param(26) = opts%cfl_limit
             call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
@@ -45,11 +46,12 @@
                call vec2nek(vx, vy, vz, pr, t, vec_in)
 
       ! Set appropriate tolerances.
-               call setup_nonlinear_solver(recompute_dt = .false., 
+               call setup_nonlinear_solver(endtime           = self%opts%endtime,
+     &                                     recompute_dt      = self%opts%recompute_dt, 
      &                                     solve_temperature = .true.,
-     &                                     cfl_limit    = self%opts%cfl_limit,
-     &                                     ptol         = ptol,
-     &                                     vtol         = vtol)
+     &                                     cfl_limit         = self%opts%cfl_limit,
+     &                                     ptol              = ptol,
+     &                                     vtol              = vtol)
 
       ! Integrate the nonlinear equations forward
                time = 0.0_dp
@@ -94,12 +96,10 @@
                call abs_vec2nek(vx, vy, vz, pr, t, self%X)
 
       ! Ensure correct nek status
-               call setup_linear_solver(solve_baseflow = .false.,
+               call setup_linear_solver(solve_baseflow    = .false.,
      &                                  solve_temperature = .true.,
-     &                                  recompute_dt   = .false.,
-     &                                  cfl_limit      = self%opts%cfl_limit,
-     &                                  ptol           = ptol,
-     &                                  vtol           = vtol)
+     &                                  ptol              = ptol,
+     &                                  vtol              = vtol)
 
       ! Set the initial condition for Nek5000's linearized solver.
                call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
@@ -155,13 +155,11 @@
                call abs_vec2nek(vx, vy, vz, pr, t, self%X)
       
       ! Ensure correct nek status.
-               call setup_linear_solver(transpose      = .true., 
+               call setup_linear_solver(transpose         = .true., 
      &                                  solve_temperature = .true.,
-     &                                  solve_baseflow = .false.,
-     &                                  recompute_dt   = .false.,
-     &                                  cfl_limit      = self%opts%cfl_limit,
-     &                                  ptol           = ptol,
-     &                                  vtol           = vtol)
+     &                                  solve_baseflow    = .false.,
+     &                                  ptol              = ptol,
+     &                                  vtol              = vtol)
 
       ! Set the initial condition for the linearized solver.
                call vec2nek(vxp, vyp, vzp, prp, tp, vec_in)
@@ -181,7 +179,7 @@
                call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
 
       ! Compute restart fields.
-               call self%compute_rst(vec_out, nrst)
+               call self%compute_rst(vec_out, nrst, transpose = .true.)
 
       ! Evaluate [ exp(tau*J) - I ] @ dx.
                call vec_out%sub(vec_in)
@@ -203,7 +201,6 @@
             type(nek_dvector), allocatable :: vec_rst
             character(len=128) :: msg
             integer :: irst, itmp
-            real(dp) :: rtmp
             select type(vec_out)
             type is (nek_dvector)
                ! nothing to do without restart storage or for a first-order scheme
@@ -213,9 +210,9 @@
                call nek_log_debug(msg, this_module, this_procedure)
                
                ! We don't need to reset the end time but we do it to get a clean logfile
-               itmp = nsteps; rtmp = time
-               call setup_linear_solver(endtime           = time + nrst*dt, 
-     &                                  recompute_dt      = .false.,
+               itmp = nsteps
+               call setup_linear_solver(endtime           = self%opts%endtime + nrst*dt, 
+     &                                  transpose         = tranpose,
      &                                  solve_temperature = .true.,
      &                                  silent            = .true.)
                nsteps = itmp
@@ -229,9 +226,9 @@
                call vec_rst%free(); deallocate(vec_rst)
 
                ! Reset iteration count and time
-               istep = itmp; time  = rtmp
-               call setup_linear_solver(endtime           = time, 
-     &                                  recompute_dt      = .false.,
+               istep = itmp; time  = self%opts%endtime
+               call setup_linear_solver(endtime           = self%opts%endtime, 
+     &                                  transpose         = tranpose,
      &                                  solve_temperature = .true.,
      &                                  silent            = .true.)
             class default

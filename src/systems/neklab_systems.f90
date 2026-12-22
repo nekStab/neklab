@@ -42,6 +42,7 @@
       ! BF_SNAPSHOT (every state, default) or BF_FOURIER (truncated series).
 
          type, public :: nek_system_settings
+            real(dp) :: endtime           = 0.0_dp
             real(dp) :: cfl_limit         = 0.0_dp
             real(dp) :: p2v_factor        = 0.0_dp
             real(dp) :: newton_tol_factor = 0.0_dp
@@ -54,7 +55,7 @@
             integer  :: fourier_kmax      = 0          ! harmonics accumulated
             real(dp) :: fourier_tol       = 0.0_dp     ! rel. truncation error
             integer  :: n_land            = 0
-            integer  :: land_factor       = 0.0_dp
+            real(dp) :: land_factor       = 0.0_dp
             real(dp) :: bf_mem_budget_mb  = 0.0_dp     ! memory for the stored base flow, per rank
             real(dp) :: bf_disk_max_gb    = 0.0_dp     ! snapshots: scratch files, all ranks
             logical  :: outpost_BF        = .false.    ! output the baseflow to a file
@@ -91,12 +92,13 @@
       ! --> Type-bound procedures for nek_system & nek_jacobian
          interface
             ! nek_system
-            module subroutine init_nek_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
+            module subroutine init_nek_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_system), intent(inout) :: self
+               real(dp), optional, intent(in) :: endtime
                real(dp), optional, intent(in) :: cfl_limit
                real(dp), optional, intent(in) :: p2v_factor
                real(dp), optional, intent(in) :: newton_tol_factor
-               logical, optional, intent(in) :: recompute_dt
+               logical,  optional, intent(in) :: recompute_dt
             end subroutine
             
             module subroutine nonlinear_map(self, vec_in, vec_out, atol)
@@ -123,10 +125,11 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_rmatvec
 
-            module subroutine jac_exptA_compute_rst(self, vec_out, nrst)
+            module subroutine jac_exptA_compute_rst(self, vec_out, nrst, transpose)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
+               logical, optional, intent(in) :: transpose
             end subroutine
 
             module subroutine jac_exptA_get_rst(self, vec_in, istep)
@@ -164,8 +167,9 @@
       ! --> Type-bound procedures for nek_system & nek_jacobian
          interface
             ! nek_temp_system
-            module subroutine init_nek_temp_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
+            module subroutine init_nek_temp_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
                class(nek_temp_system), intent(inout) :: self
+               real(dp), optional, intent(in) :: endtime
                real(dp), optional, intent(in) :: cfl_limit
                real(dp), optional, intent(in) :: p2v_factor
                real(dp), optional, intent(in) :: newton_tol_factor
@@ -196,10 +200,11 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_rmatvec
 
-            module subroutine jac_exptA_temp_compute_rst(self, vec_out, nrst)
+            module subroutine jac_exptA_temp_compute_rst(self, vec_out, nrst, transpose)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
+               logical, optional, intent(in) :: transpose
             end subroutine
 
             module subroutine jac_exptA_temp_get_rst(self, vec_in, istep)
@@ -244,11 +249,12 @@
       
       ! --> Type-bound procedures for nek_upo_system & nek_upo_jacobian
          interface
-            module subroutine init_nek_upo_system(self, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt,
+            module subroutine init_nek_upo_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt,
      &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride,
-     &                                            outpost_BF, verbose, variable_dt, n_land,
+     &                                            outpost_BF, verbose, n_land, land_factor,
      &                                            bf_mem_budget_mb, bf_disk_max_gb, bf_ignore_disk_limit)
                class(nek_upo_system), intent(inout) :: self
+               real(dp), optional, intent(in) :: endtime
                real(dp), optional, intent(in) :: cfl_limit
                real(dp), optional, intent(in) :: p2v_factor
                real(dp), optional, intent(in) :: newton_tol_factor
@@ -265,10 +271,10 @@
                !! output the baseflow to a file
                logical, optional, intent(in) :: verbose
                !! print information about the Fourier baseflow construction
-               logical, optional, intent(in) :: variable_dt
-               !! variable time step in the nonlinear run [from the .par: param(12) > 0]
                integer, optional, intent(in) :: n_land
-               !! variable dt: equal steps that land exactly on T [2]
+               !! number of landing steps for the orbit
+               real(dp), optional, intent(in) :: land_factor
+               !! factor for the landing steps (dt_land = land_factor * dt)
                real(dp), optional, intent(in) :: bf_mem_budget_mb
                !! memory for the stored base flow per rank [256 MB]
                real(dp), optional, intent(in) :: bf_disk_max_gb
@@ -296,10 +302,11 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_adjoint_map
 
-            module subroutine jac_compute_rst(self, vec_out, nrst)
+            module subroutine jac_compute_rst(self, vec_out, nrst, transpose)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
+               logical, optional, intent(in) :: transpose
             end subroutine
 
             module subroutine jac_get_rst(self, vec_in, istep)

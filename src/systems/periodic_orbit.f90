@@ -12,6 +12,7 @@
             call set_option('min values for vtol', opts%vtol_min_par, param(22), SRC_PAR, m, p)
 
             ! solver
+            call set_option('endtime', opts%endtime, param(10), SRC_PAR, m, p, endtime, vfmt='F20.8')
             call set_option('CFL limit', opts%cfl_limit, param(26), SRC_PAR, m, p, cfl_limit, vfmt='F20.8')
             param(26) = opts%cfl_limit
             call set_option('vtol/ptol ratio', opts%p2v_factor, param(22)/param(21), SRC_PAR, m, p, p2v_factor)
@@ -88,9 +89,8 @@
          character(len=*), parameter :: this_procedure = 'nonlinear_map_UPO'
          character(len=128) :: msg
          real(dp) :: ptol, vtol
-         integer :: nest
+         integer :: nest, iland
          logical :: landing, rec
-         procedure(nek_stepper) :: nek_advance
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
          select type (vec_in)
          type is (nek_ext_dvector)
@@ -121,14 +121,16 @@
                time = 0.0_dp
                istep = 0; iland = 0
                landing = .false.
-               call jac%bf%begin(vec_in%T, nsteps_est=nest)
+               call jac%bf%begin(vec_in%T, nsteps_estimate=nest)
                
       ! Integrate one period and record
                do while (lastep == 0 .and. time < vec_in%T)
                   istep = istep + 1
                   if (.not. landing .and. istep > 2) then
                      ! adapt dt to land on T
-                     call check_landing(param(12), landing, time, vec_in%T, opts%nland, opts%land_factor)
+                     call jac%bf%check_landing(dt, landing, time, vec_in%T, 
+     &                                         self%opts%n_land, self%opts%land_factor)
+                     param(12) = -dt
                   end if
 
                   ! record fields
@@ -142,7 +144,7 @@
 
                   if (landing) then
                      iland = iland + 1
-                     if (iland == n_land) lastep = 1
+                     if (iland == self%opts%n_land) lastep = 1
                   end if
                end do
                
@@ -195,9 +197,7 @@
             character(len=*), parameter :: this_procedure = 'jac_compute_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
             character(len=128) :: msg
-            integer :: irst, itemp, nst
-            real(dp) :: rtmp
-            procedure(nek_stepper) :: nek_advance
+            integer :: irst, itmp, nst
             select type(vec_out)
             type is (nek_ext_dvector)
                ! nothing to do without restart storage or for a first-order scheme
@@ -211,9 +211,9 @@
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
 
-               itmp = nsteps; rtmp = time
-               call setup_nonlinear_solver(endtime      = time + nrst*dt,
-     &                                     recompute_dt = .false.,
+               itmp = nsteps
+               call setup_nonlinear_solver(endtime      = self%opts%endtime + nrst*dt,
+     &                                     transpose    = transpose,
      &                                     silent       = .true.)
                nsteps = itmp
                allocate(vec_rst); call vec_rst%init()
@@ -227,9 +227,9 @@
                call vec_rst%free(); deallocate(vec_rst)
 
                ! Reset iteration count and time
-               istep = itmp; time  = rtmp
-               call setup_linear_solver(endtime      = time,
-     &                                  recompute_dt = .false.,
+               istep = itmp; time = self%opts%endtime
+               call setup_linear_solver(endtime      = self%opts%endtime,
+     &                                  transpose    = transpose,
      &                                  silent       = .true.)
             class default
                call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
@@ -273,7 +273,6 @@
             ! internal
             real(dp) :: atol, vtol, ptol
             integer :: nrst, nst
-            procedure(nek_stepper) :: nek_advance
             if (.not. self%opts%is_set) call nek_stop_error('Jacobian used uninitialized.', this_module, caller)
             select type (vec_in)
             type is (nek_ext_dvector)
@@ -297,7 +296,6 @@
      &                                  transpose      = trans,
      &                                  variable_dt    = .true.,
      &                                  endtime        = self%bf%get_period(),
-     &                                  cfl_limit      = self%opts%cfl_limit,
      &                                  ptol           = ptol,
      &                                  vtol           = vtol)
 
@@ -317,7 +315,7 @@
                call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
 
       ! Compute restart fields (continues the replay past T), end the replay.
-               call self%compute_rst(vec_out, nrst)
+               call self%compute_rst(vec_out, nrst, transpose=trans)
                call self%bf%replay_end()
 
       ! [ M - I ] dx   or   [ M^T - I ] v

@@ -9,8 +9,6 @@
          include "TOTAL"
          integer, parameter :: grid_init_size = 1024
 
-         public :: check_landing
-
       contains
 
       !====================================================================
@@ -613,6 +611,31 @@
             deallocate (dx)
          end function traj_matches
 
+         module subroutine traj_check_landing(self, dtland, landing, time, t_target, n_land, land_factor)
+            class(nek_trajectory), intent(in) :: self
+            real(dp), intent(out) :: dtland
+            logical,  intent(out) :: landing
+            real(dp), intent(in)  :: time
+            real(dp), intent(in)  :: t_target
+            integer , intent(in)  :: n_land
+            real(dp), intent(in)  :: land_factor
+      ! internal
+            character(len=*), parameter :: this_procedure = 'check_landing'
+            character(len=128) :: msg
+            real(dp) :: trem
+            dtland = dt
+            landing = .false.
+            trem = t_target - time
+            if (trem <= land_factor*dt) then
+               landing = .true.
+               dtland = trem/real(n_land, dp)
+               write (msg, '(A,I0,A,ES15.8,A,ES15.8,A)') 'Landing over ', n_land,
+     &                    ' steps: dt = ', dtland, ' (was ', dt, ')'
+               call nek_log_debug(msg, this_module, this_procedure)
+            end if
+            return            
+         end subroutine traj_check_landing
+
          module subroutine traj_clear(self)
       !! Drop the recording and its storage. The configuration is kept.
             class(nek_trajectory), intent(inout) :: self
@@ -646,26 +669,5 @@
                call nek_log_message(msg, this_module, this_procedure)
             end if
          end subroutine traj_summary
-
-         subroutine check_landing(p12_dt, landing, time, t_target, nland, land_factor)
-            real(dp), intent(inout) :: p12_dt
-            logical,  intent(out) :: landing
-            real(dp), intent(in) :: time
-            real(dp), intent(in) :: t_target
-            integer , intent(in) :: nland
-            integer , intent(in) :: land_factor
-      ! internal
-            real(dp) :: trem, dtland
-            trem = period - time
-            if (trem <= land_factor*dt) then
-               landing = .true.
-               dtland = trem/real(nland, dp)
-               p12_dt = -dtland
-               write (msg, '(A,I0,A,ES15.8,A,ES15.8,A)') 'Landing over ', nland,
-     &                    ' steps: dt = ', dtland, ' (was ', dt, ')'
-               call nek_log_debug(msg, this_module, this_procedure)
-            end if
-            return            
-         end subroutine check_landing
 
       end submodule base_trajectory

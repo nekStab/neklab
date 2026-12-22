@@ -113,8 +113,6 @@
          integer, parameter, public :: bf_fourier_kmax_default = 32
          real(dp), parameter, public :: bf_fourier_tol_default = 1.0e-8_dp
 
-         public :: check_landing
-
       !--------------------------------------------------------------------
       !-----     TIME GRID                                            -----
       !--------------------------------------------------------------------
@@ -215,8 +213,8 @@
             procedure, pass(self), public :: budget_states => traj_budget_states
       ! recording
             procedure, pass(self), public :: begin => traj_begin
-            procedure, pass(self), public :: before_step => traj_before_step
-            procedure, pass(self), public :: after_step => traj_after_step
+            procedure, pass(self), public :: record_fields => traj_record_fields
+            procedure, pass(self), public :: record_dt => traj_record_dt
             procedure, pass(self), public :: finish => traj_finish
       ! replay
             procedure, pass(self), public :: replay_start => traj_replay_start
@@ -228,6 +226,7 @@
             procedure, pass(self), public :: get_nsteps => traj_nsteps
             procedure, pass(self), public :: get_period => traj_get_period
             procedure, pass(self), public :: matches => traj_matches
+            procedure, pass(self), public :: check_landing => traj_check_landing
             procedure, pass(self), public :: clear => traj_clear
             procedure, pass(self), public :: summary => traj_summary
       ! hook, no-op by default: an extension may prefetch storage
@@ -474,20 +473,20 @@
                class(nek_trajectory), intent(in) :: self
             end function traj_budget_states
 
-            module subroutine traj_begin(self, period, nsteps_est)
+            module subroutine traj_begin(self, period, nsteps_estimate)
                class(nek_trajectory), intent(inout) :: self
                real(dp), intent(in) :: period
-               integer, optional, intent(in) :: nsteps_est
+               integer, optional, intent(in) :: nsteps_estimate
             end subroutine traj_begin
 
-            module subroutine traj_before_step(self)
+            module subroutine traj_record_fields(self)
                class(nek_trajectory), intent(inout) :: self
-            end subroutine traj_before_step
+            end subroutine traj_record_fields
 
-            module subroutine traj_after_step(self, count_stats)
+            module subroutine traj_record_dt(self, count_stats)
                class(nek_trajectory), intent(inout) :: self
                logical, optional, intent(in) :: count_stats
-            end subroutine traj_after_step
+            end subroutine traj_record_dt
 
             module subroutine traj_finish(self, x0, strict)
                class(nek_trajectory), intent(inout) :: self
@@ -539,6 +538,16 @@
                class(abstract_vector_rdp), intent(in) :: x
                real(dp), optional, intent(in) :: period
             end function traj_matches
+
+            module subroutine traj_check_landing(self, dtland, landing, time, t_target, n_land, land_factor)
+               class(nek_trajectory), intent(in) :: self
+               real(dp), intent(out) :: dtland
+               logical,  intent(out) :: landing
+               real(dp), intent(in)  :: time
+               real(dp), intent(in)  :: t_target
+               integer , intent(in)  :: n_land
+               real(dp), intent(in)  :: land_factor
+            end subroutine traj_check_landing
 
             module subroutine traj_clear(self)
                class(nek_trajectory), intent(inout) :: self

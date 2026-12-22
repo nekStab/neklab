@@ -81,10 +81,11 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
 
-            module subroutine exptA_compute_rst(self, vec_out, nrst)
+            module subroutine exptA_compute_rst(self, vec_out, nrst, transpose)
                class(exptA_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
+               logical, optional, intent(in) :: transpose
             end subroutine
 
             module subroutine exptA_get_rst(self, vec_in, istep)
@@ -135,10 +136,11 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
 
-            module subroutine exptA_temp_compute_rst(self, vec_out, nrst)
+            module subroutine exptA_temp_compute_rst(self, vec_out, nrst, transpose)
                class(exptA_temp_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
+               logical, optional, intent(in) :: transpose
             end subroutine
 
             module subroutine exptA_temp_get_rst(self, vec_in, istep)

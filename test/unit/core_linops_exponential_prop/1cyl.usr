@@ -1,0 +1,317 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- 2D cylinder, fixed point
+c
+c     nek_dvector, nek_zvector, exptA_linop, nek_system + nek_jacobian,
+c     on the steady base flow BF.fld.
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/cylinder.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: base_flow = 'BF.fld'
+      logical  :: test_zero_map    = .true.     ! test zero invariant map
+      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
+      logical  :: verb             = .true.     ! verbose output
+      logical  :: use_rst          = .false.    ! allocate storage for lagged data
+      real(dp) :: dt0              = 0.01_dp    ! time step of the shortest matvec
+      real(dp) :: tau              = 0.1_dp     ! integration time of exptA
+      integer  :: nlevels          = 3          ! number of successive T halvings
+      real(dp) :: cfl_limit        = 0.5_dp     ! target CFL of the shortest matvec
+      integer  :: cfl_levels       = 2          ! number of successive dt halvings
+      real(dp) :: ptol             = 1.0e-08_dp ! pressure tolerance
+      real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
+      integer  :: ntrials_vec      = 10         ! vector axioms (cheap)
+      integer  :: ntrials_lin      = 2          ! operator axioms (time integrations)
+      real(dp) :: vec_tol          = 1.0e-11_dp ! vector axioms
+      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms (100*ptol)
+      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms
+      real(dp) :: eps0             = 1.0_dp     ! initial perturbation for Taylor test
+      real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol in the Taylor test
+      real(dp) :: taylor_min_order = 1.8_dp     ! minimum acceptable order of convergence
+      real(dp) :: tol_rst          = 1.0e-12_dp ! without velocity projections, the
+                                                ! split integration with restarts is exact!
+      real(dp) :: order_min        = 1.8_dp     ! rate of reduction of err_off with dt:
+      real(dp) :: order_max        = 2.3_dp     !   log2(err_off(dt)/err_off(dt/2)) -> 2
+c     -------------------------------------------------------------------
+
+      type(nek_dvector), allocatable :: bf, dvec
+      type(exptA_linop), allocatable :: exptA
+      real(dp), allocatable :: orders(:)
+      real(dp) :: maxerr(4)
+      logical  :: ok
+      character(len=128) :: this_test
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (cylinder_fixed_point)')
+      call log_setting('base_flow', base_flow)
+      call log_setting('test_zero_map', test_zero_map)
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('verb', verb)
+      call log_setting('tau', tau)
+      call log_setting('cfl_limit', cfl_limit)
+      call log_setting('ptol', ptol)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('ntrials_vec', ntrials_vec)
+      call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('vec_tol', vec_tol)
+      call log_setting('lin_tol', lin_tol)
+      call log_setting('adj_tol', adj_tol)
+      call log_setting('eps0', eps0)
+      call log_setting('taylor_tol', taylor_tol)
+      call log_setting('taylor_min_order', taylor_min_order)
+      call log_setting('nlevels', nlevels)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('tol_rst', tol_rst)
+
+      allocate(dvec, zvec, bf)
+      call dvec%init(use_rst=use_rst)
+      call bf%init(use_rst=use_rst)
+
+      ! ---- base flow
+      call load_fld(trim(base_flow))
+      call nek2vec(bf, vx, vy, vz, pr, t)
+
+      ! ---- nek_dvector
+      this_test = 'nek_dvector.axioms'
+      call dvec%zero()
+      ok = verify_vector_axioms(dvec,
+     &                      ntrials          = ntrials_vec,
+     &                      tolerance        = vec_tol,
+     &                      verbose          = verb)
+      call check(this_test, ok)
+
+      exptA = exptA_linop(tau = tau, baseflow = bf)
+      call exptA%init(      cfl_limit        = cfl_limit, 
+     &                      ptol             = ptol, 
+     &                      p2v_factor       = p2v_factor)
+
+      this_test = 'exptA_linop.axioms'
+      ok = verify_linop_axioms(exptA, bf,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      t_total = (2**(nlevels+1))*dt0 ! total integration time T
+
+      allocate(w, pertIC, vin, vout, y, y_ref)
+      call w%init(); call y_ref%init(); call pertIC%init()
+      allocate(err_off(cfl_levels, nlevels), err_on(cfl_levels, nlevels))
+
+      ! ---- initial condition: random field (after one step to enforce BCs) with unit norm
+      call w%rand(ifnorm=.true.)
+      call exptA%init(ptol=ptol, p2v_factor=p2v_factor) ! recompute dt = .true.
+      call exptA%matvec(w, pertIC)
+      call pertIC%scal(1.0_dp/pertIC%norm())
+
+      do i = 1, cfl_levels
+         cfl_run = cfl_limit/real(2**(i - 1), dp)
+         dt_run  = dt0/real(2**(i - 1), dp)
+
+         call exptA%init(ptol = ptol, p2v_factor = p2v_factor)  ! recompute dt = .true.
+
+         ! ---- reference: one integration over T
+         call exptA%init(recompute_dt    = .false., 
+     &                      cfl_limit    = cfl_run, 
+     &                      ptol         = ptol,
+     &                      p2v_factor   = p2v_factor)
+         call exptA%matvec(pertIC, y_ref)
+         ref_norm = y_ref%norm()
+         
+         ! ---- without restarts
+         call vin%init( use_rst = .false.)
+         call vout%init(use_rst = .false.)
+         call y%init(   use_rst = .false.)
+         do j = 1, nlevels
+            n = 2**j
+            t_part = t_total/real(n, dp)
+
+            call exptA%init(recompute_dt = .false., 
+     &                      cfl_limit    = cfl_run, 
+     &                      ptol         = ptol,
+     &                      p2v_factor   = p2v_factor)
+
+            call vin%axpby(1.0_dp, pertIC, 0.0_dp)
+            do k = 1, n
+               call exptA%matvec(vin, vout); call vin%swap(vout)
+            end do
+            call y%axpby(1.0_dp, vin, 0.0_dp)
+            call y%sub(y_ref)
+            err_off(i,j) = y%norm()/ref_norm
+         end do
+         call vin%free(); call vout%free(); call y%free()
+         
+         ! ---- with restarts
+         call vin%init( use_rst = .true.)
+         call vout%init(use_rst = .true.)
+         call y%init(   use_rst = .true.)
+         do j = 1, nlevels
+            n = 2**j
+            t_part = t_total/real(n, dp)
+
+            call exptA%init(recompute_dt = .false., 
+     &                      cfl_limit    = cfl_run, 
+     &                      ptol         = ptol,
+     &                      p2v_factor   = p2v_factor)
+
+            call vin%axpby(1.0_dp, pertIC, 0.0_dp)
+            do k = 1, n
+               call exptA%matvec(vin, vout); call vin%swap(vout)
+            end do
+            call y%axpby(1.0_dp, vin, 0.0_dp)
+            call y%sub(y_ref)
+            err_on(i,j) = y%norm()/ref_norm
+         end do
+         call vin%free(); call vout%free(); call y%free()
+      end do
+      call exptA%baseflow%free(); deallocate(exptA)
+
+      ! ---- 1. without restarts: every split gives the result of one integration over T
+      do i = 1, cfl_levels
+         write(msg, '(A,I0,A,F9.2)') 'CFL level ', i, ': CFL ', cfl_limit/real(2**(i - 1), dp)
+         call nek_log_message(trim(msg), procedure='main')
+         do j = 1, nlevels
+            write(key, '(A,I0,A,I0)') 'restart.err_off_dt', i, '_n', 2**j
+            call report(key, err_off(i, j))
+         end do
+      end do
+      ! ... at the expected rate: err_off ~ dt^2
+      call nek_log_message('Convergence order with dt', procedure='main')
+      ok = .true.
+      do i = 1, cfl_levels - 1
+         do j = 1, nlevels
+            order = log(err_off(i, j)/err_off(i + 1, j))/log(2.0_dp)
+            if (order < order_min .or. order > order_max) ok = .false.
+            write(msg, '(3X,A,I4,A,F6.3)') 'nsteps = ',2**j, ': ', order
+            call nek_log_message(trim(msg), procedure='main')
+         end do
+      end do
+      call check('restart.off_error_order_dt', ok, info=msg)
+
+      ! ---- 2. without restarts: every split gives the result of one integration over T
+      do i = 1, cfl_levels
+         write(msg, '(A,I0,A,F9.2)') 'CFL level ', i, ': CFL ', cfl_limit/real(2**(i - 1), dp)
+         call nek_log_message(trim(msg), procedure='main')
+         do j = 1, nlevels
+            write(key, '(A,I0,A,I0)') 'restart.err_on_dt', i, '_n', 2**j
+            call report(key, err_on(i, j))
+         end do
+      end do
+
+      ! ---- with restarts: every split gives the result of one integration over T
+      write(msg, '(A,ES9.2,A,ES9.2)') 'max err_on ', maxval(err_on), ' > tol_rst ', tol_rst
+      call check('restart.on_independent_of_nsplit', maxval(err_on) <= tol_rst, tol=tol_rst, info=msg)
+
+      call bf%free(); call dvec%free()
+      deallocate(bf, dvec)
+
+      call tests_completed()
+      end
+c----------------------------------------------------------------------
+      subroutine userf (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+
+      ffx = 0.0d0
+      ffy = 0.0d0
+      ffz = 0.0d0
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine useric (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux=1.0d0
+         uy=0.0d0
+         uz=0.0d0
+         temp=0.0d0
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc (ix,iy,iz,iside,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux = 1.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff = 0.0d0
+      utrans = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userq (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      qvol = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      include 'SIZE'
+      include 'TOTAL'
+      integer iel,ifc
+
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      return
+      end
