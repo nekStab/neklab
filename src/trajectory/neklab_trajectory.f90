@@ -39,7 +39,7 @@
       !!
       !!    call traj%replay_start(reverse)
       !!    do n = 1, traj%get_nsteps()
-      !!       call traj%install(n)              ! base flow + forced dt of step n
+      !!       call traj%set_state(n)              ! base flow + forced dt of step n
       !!       call nek_advance()
       !!    end do
       !!    call traj%replay_end()               ! restores param(12)
@@ -56,7 +56,7 @@
       !! produced F. Steps n > N wrap around the period (u(T+s) = u(s) on an
       !! orbit), which is what the restart steps after T need.
       !!
-      !! install forces the step size through param(12) = -dt_m; setdt then
+      !! set_state forces the step size through param(12) = -dt_m; setdt then
       !! takes |param(12)| on every step. replay_end puts param(12) back.
       !! The base-flow lag levels (vxlag, tlag) are not set: the linearised
       !! solver does not read them.
@@ -218,7 +218,7 @@
             procedure, pass(self), public :: finish => traj_finish
       ! replay
             procedure, pass(self), public :: replay_start => traj_replay_start
-            procedure, pass(self), public :: install => traj_install
+            procedure, pass(self), public :: set_state => traj_set_state
             procedure, pass(self), public :: replay_end => traj_replay_end
             procedure, pass(self), public :: step_of => traj_step_of
             procedure, pass(self), public :: state_of => traj_state_of
@@ -499,10 +499,10 @@
                logical, optional, intent(in) :: reverse
             end subroutine traj_replay_start
 
-            module subroutine traj_install(self, n)
+            module subroutine traj_set_state(self, n)
                class(nek_trajectory), intent(inout) :: self
                integer, intent(in) :: n
-            end subroutine traj_install
+            end subroutine traj_set_state
 
             module subroutine traj_replay_end(self)
                class(nek_trajectory), intent(inout) :: self

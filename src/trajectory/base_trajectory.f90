@@ -483,7 +483,7 @@
 
          module subroutine traj_replay_start(self, reverse)
       !! Start a linearised run: direct (default) or adjoint (reverse).
-      !! Saves param(12), which install overwrites.
+      !! Saves param(12), which set_state overwrites.
             class(nek_trajectory), intent(inout) :: self
             logical, optional, intent(in) :: reverse
       ! internal
@@ -507,16 +507,16 @@
             call self%replay_hook(self%reversed)
          end subroutine traj_replay_start
 
-         module subroutine traj_install(self, n)
+         module subroutine traj_set_state(self, n)
       !! Base flow and forced time step of replay step n (n > N wraps around).
             class(nek_trajectory), intent(inout) :: self
             integer, intent(in) :: n
       ! internal
-            character(len=*), parameter :: this_procedure = 'traj_install'
+            character(len=*), parameter :: this_procedure = 'traj_set_state'
             character(len=256) :: msg
             integer :: m, k
             if (.not. self%replaying) then
-               msg = 'install outside a replay.'
+               msg = 'set_state outside a replay.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
             m = self%step_of(n)
@@ -524,7 +524,7 @@
             call self%state_at(k, self%grid%get_t(k - 1), self%work)
             call self%fields%scatter(self%work)
             param(12) = -abs(self%grid%get_dt(m))
-         end subroutine traj_install
+         end subroutine traj_set_state
 
          module subroutine traj_replay_end(self)
       !! End the linearised run and restore param(12).
@@ -557,7 +557,7 @@
          end function traj_step_of
 
          integer module function traj_state_of(self, n, reverse) result(k)
-      !! State k installed by replay step n: direct state m (u(t_{m-1})),
+      !! State k set by replay step n: direct state m (u(t_{m-1})),
       !! adjoint state m+1 (u(t_m)), with m = step_of(n).
             class(nek_trajectory), intent(in) :: self
             integer, intent(in) :: n
