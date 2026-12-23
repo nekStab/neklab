@@ -12,7 +12,7 @@ from lib.neklabUnit import linop
 from suites.unit.core_common import CavityCase, CylinderCase
 
 
-class CoreSystemsFixedPoint(CylinderCase):
+class Core_Systems_Fixed_Point(CylinderCase):
    """Real vectors, nek_system and its Jacobian. Cylinder, steady BF.fld."""
    folder = "core_systems_fixed_point"
    checks = [
@@ -22,7 +22,7 @@ class CoreSystemsFixedPoint(CylinderCase):
    ]
 
 
-class CoreSystemsFixedPointTemp(CavityCase):
+class Core_Systems_Fixed_Point_Temp(CavityCase):
    """The same with temperature. Heated cavity, steady BF.fld (regression reference)."""
    folder = "core_systems_fixed_point_temp"
    checks = [
@@ -32,7 +32,7 @@ class CoreSystemsFixedPointTemp(CavityCase):
    ]
 
 
-class CoreSystemsPeriodicOrbit(CylinderCase):
+class Core_Systems_Periodic_Orbit(CylinderCase):
    """Extended vectors, nek_upo_system and its Jacobian. Cylinder, unsteady snapshot.fld.
 
    The state is not on an orbit: the checks hold for any trajectory. The base

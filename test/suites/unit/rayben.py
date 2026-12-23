@@ -19,7 +19,7 @@ class RayleighBenardUnitTest(UnitTest):
    }
 
 
-class RayleighBenardFixedPoint(RayleighBenardUnitTest):
+class Core_Rayleigh_Benard_Fixed_Point(RayleighBenardUnitTest):
    """Vectors with temperature, exptA_temp, nek_temp_system and its Jacobian,
    on the conduction state u = 0, T = 1 - y (built in rayBen.usr)."""
    folder = "rayBen_fixed_point"

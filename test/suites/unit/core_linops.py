@@ -10,12 +10,12 @@ from lib.neklabUnit import linop
 from suites.unit.core_common import CavityCase, CylinderCase
 
 
-class CoreLinopsExpta(CylinderCase):
+class Core_Linops_ExptA(CylinderCase):
    """Real and complex vectors, exptA_linop. Cylinder, steady BF.fld.
 
    The complex vectors move to CoreLinopsResolvent once that test runs.
    """
-   folder = "core_linops_expta"
+   folder = "core_linops_exptA"
    checks = [
       "nek_dvector.axioms",
       "nek_zvector.axioms",
@@ -23,16 +23,16 @@ class CoreLinopsExpta(CylinderCase):
    ]
 
 
-class CoreLinopsExptaTemp(CavityCase):
+class Core_Linops_ExptA_Temp(CavityCase):
    """Real vectors with temperature, exptA_temp_linop. Heated cavity, model base flow."""
-   folder = "core_linops_expta_temp"
+   folder = "core_linops_exptA_temp"
    checks = [
       "nek_dvector_temp.axioms",
       *linop("exptA_temp_linop.axioms"),
    ]
 
 
-class CoreLinopsResolvent(CylinderCase):
+class Core_Linops_Resolvent(CylinderCase):
    """Resolvent operator. Cylinder, steady BF.fld."""
    folder = "core_linops_resolvent"
    checks = [

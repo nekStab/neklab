@@ -22,7 +22,7 @@ class CylinderUnitTest(UnitTest):
 
 class CylinderFixedPoint(CylinderUnitTest):
    """Vectors, exptA, nek_system and its Jacobian, on the steady base flow BF.fld."""
-   folder = "cylinder_fixed_point"
+   folder = "core_cylinder_fixed_point"
    par = {
       "VELOCITY": {"residualProj": "no"}, # for the restart check
    }
@@ -39,7 +39,7 @@ class CylinderFixedPoint(CylinderUnitTest):
 
 class CylinderResolvent(CylinderUnitTest):
    """Resolvent operator, on BF.fld."""
-   folder = "cylinder_resolvent"
+   folder = "core_cylinder_resolvent"
    checks = [
       "nek_zvector.axioms",
       *linop("resolvent_linop.axioms"),
@@ -53,7 +53,7 @@ class CylinderPeriodicOrbit(CylinderUnitTest):
    Linearity only: the adjoint of the period map needs the base flow
    backwards in time, which the simultaneous integration cannot provide.
    """
-   folder = "cylinder_periodic_orbit"
+   folder = "core_cylinder_periodic_orbit"
    checks = [
       "nek_ext_dvector.axioms",
       "nek_upo_system.linearization",

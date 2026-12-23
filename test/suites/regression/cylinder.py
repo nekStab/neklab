@@ -36,7 +36,7 @@ CYLINDER_EIGS = Case(
 # --- analyses -----------------------------------------------
 NEWTON_FP = Analysis(
    case=CYLINDER_STEADY,
-   name="NewtonFp",
+   name="Core_Cylinder_Newton_FP",
    reference=NEWTON_FP_REF,
    # the .usr compares the converged base flow with ref_BF.fld when it is there
    # and reports bf_error (not on the first --update-references: no reference yet)
@@ -83,7 +83,7 @@ MODE_FILES = merged(mode_files("dir", NMODES), mode_files("adj", NMODES))
 
 EIGS = Analysis(
    case=CYLINDER_EIGS,
-   name="Eigs",
+   name="Core_Cylinder_Eigs",
    reference=EIGS_REF,
    needs=(NEWTON_FP,),
    inputs={"BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
@@ -108,7 +108,7 @@ EIGS = Analysis(
 
 NEWTON_UPO = Analysis(
    case=CYLINDER_PERIODIC,
-   name="NewtonUpo",
+   name="Core_Cylinder_Newton_Periodic_Orbit",
    reference="cylinder/newton_upo",
    # the period is not in the field file: the .usr writes it to UPO_period.txt
    saves_fields={
@@ -148,7 +148,7 @@ NEWTON_UPO = Analysis(
 # the Jacobian, so upo_error stays small although the Newton path differs.
 NEWTON_UPO_FOURIER = Analysis(
    case=CYLINDER_PERIODIC,
-   name="NewtonUpoFourier",
+   name="Core_Cylinder_Newton_Periodic_Orbit_Fourier",
    reference="cylinder/newton_upo_fourier",
    needs=(NEWTON_UPO,),
    reference_fields={

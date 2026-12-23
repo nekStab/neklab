@@ -11,7 +11,7 @@ from lib.neklabUnit import merged
 from suites.unit.core_common import CavityCase, CylinderCase, restart
 
 
-class CoreRestart(CylinderCase):
+class Core_Restart(CylinderCase):
    """exptA_linop and nek_jacobian. Cylinder, steady BF.fld."""
    folder = "core_restart"
    par = merged(CylinderCase.par, {"VELOCITY": {"residualProj": "no"}})
@@ -21,7 +21,7 @@ class CoreRestart(CylinderCase):
    ]
 
 
-class CoreRestartTemp(CavityCase):
+class Core_Restart_Temp(CavityCase):
    """exptA_temp_linop and nek_temp_jacobian. Heated cavity, model base flow."""
    folder = "core_restart_temp"
    checks = [

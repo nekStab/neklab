@@ -37,7 +37,7 @@ N_WARMUP = 10
 
 NEWTON_FP = Analysis(
    case=CAVITY_STEADY,
-   name="NewtonFp",
+   name="Core_HeatedCavity_Newton_FP",
    reference=NEWTON_FP_REF,
    reference_fields={"ref_BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    saves_fields={"BF_hcav0.f00001": "BF_ref.fld"},

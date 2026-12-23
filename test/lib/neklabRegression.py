@@ -264,7 +264,7 @@ def make_tests(*analyses, module, prefix=""):
    for a in analyses:
       for variant in VARIANTS:
          opts = a.variant(variant)
-         name = f"{prefix}{a.name}{variant.capitalize()}"
+         name = "_".join(part for part in (prefix, a.name, variant) if part)
          attrs = dict(
             __module__=module,
             __doc__=f"{a.name} ({variant}), references/{a.reference}",
