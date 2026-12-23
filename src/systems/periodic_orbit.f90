@@ -178,10 +178,6 @@
          call self%sync_jacobian()
          end procedure nonlinear_map_UPO
 
-      !=====================================================================
-      !     JACOBIAN: one bordered map, both directions
-      !=====================================================================
-
          module procedure jac_direct_map
             call upo_jac_map(self, vec_in, vec_out, trans=.false., caller='jac_direct_map')
          end procedure jac_direct_map
@@ -190,36 +186,39 @@
             call upo_jac_map(self, vec_in, vec_out, trans=.true., caller='jac_adjoint_map')
          end procedure jac_adjoint_map
 
-         module procedure jac_compute_rst
+         module procedure jac_upo_compute_rst
       !! The nrst steps after T, for the restart fields of a multistep scheme:
       !! the replay goes on past N and wraps around the orbit (u(T+s) = u(s)).
             ! internal
-            character(len=*), parameter :: this_procedure = 'jac_compute_rst'
+            character(len=*), parameter :: this_procedure = 'jac_upo_compute_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
             character(len=128) :: msg
-            integer :: irst, itmp, nst
+            real(dp) :: endtime
+            integer :: irst, nst
             select type(vec_out)
             type is (nek_ext_dvector)
                ! nothing to do without restart storage or for a first-order scheme
                if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
-
                if (.not. self%bf%replaying) then
                   msg = 'Restart steps outside a replay.'
                   call nek_stop_error(msg, this_module, this_procedure)
                end if
-               
                write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
                call nek_log_debug(msg, this_module, this_procedure)
 
-               itmp = nsteps
-               call setup_nonlinear_solver(endtime      = self%opts%endtime + nrst*dt,
-     &                                     transpose    = transpose,
-     &                                     silent       = .true.)
-               nsteps = itmp
+               ! Current configuration (setup_linear_solver resets what is not passed).
+               nst       = nsteps
+               endtime   = param(10)
+               call setup_linear_solver(endtime      = endtime + nrst*dt,
+     &                                  transpose    = trans,
+     &                                  recompute_dt = .false.,
+     &                                  silent       = .true.)
+               nsteps = nst
+
                allocate(vec_rst); call vec_rst%init()
                do irst = 1, nrst
                   istep = self%bf%get_nsteps() + irst
-                  call self%bf%install(istep)
+                  call self%bf%set_state(istep)                ! <- this is the main difference!
                   call nek_advance()
                   call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
                   call vec_out%save_rst(vec_rst, irst)
@@ -227,31 +226,31 @@
                call vec_rst%free(); deallocate(vec_rst)
 
                ! Reset iteration count and time
-               istep = itmp; time = self%opts%endtime
-               call setup_linear_solver(endtime      = self%opts%endtime,
-     &                                  transpose    = transpose,
+               call setup_linear_solver(endtime      = endtime,
+     &                                  transpose    = trans,
+     &                                  recompute_dt = .false.,
      &                                  silent       = .true.)
+               istep = nst; time = endtime
             class default
                call type_error('vec_out','nek_ext_dvector','OUT',this_module, this_procedure)
             end select
-         end procedure
+         end procedure jac_upo_compute_rst
 
-         module procedure jac_get_rst
+         module procedure jac_upo_get_rst
             character(len=*), parameter :: this_procedure = 'jac_get_rst'
             type(nek_ext_dvector), allocatable :: vec_rst
             select type(vec_in)
             type is (nek_ext_dvector)
-               if (vec_in%has_rst_fields()) then
-                  allocate(vec_rst); call vec_rst%init()
-                  call vec_in%get_rst(vec_rst, istep)
-                  call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
-                  call vec_rst%free(); deallocate(vec_rst)
-               end if
+               if (.not. vec_in%has_rst_fields()) return
+               allocate(vec_rst); call vec_rst%init()
+               call vec_in%get_rst(vec_rst, istep)
+               call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+               call vec_rst%free(); deallocate(vec_rst)
             class default
                call type_error('vec_in','nek_ext_dvector','IN',this_module, this_procedure)
             end select
-         end procedure
-
+         end procedure jac_upo_get_rst
+ 
       !=====================================================================
       !     PRIVATE HELPERS
       !=====================================================================
@@ -289,9 +288,9 @@
                nst = self%bf%get_nsteps()
 
       ! Base flow of the first step: sizes the solver setup (CFL). The time
-      ! steps themselves are forced by install at every step.
+      ! steps themselves are forced by set_state at every step.
                call self%bf%replay_start(reverse=trans)
-               call self%bf%install(1)
+               call self%bf%set_state(1)
                call setup_linear_solver(solve_baseflow = .false.,
      &                                  transpose      = trans,
      &                                  variable_dt    = .true.,
@@ -305,7 +304,7 @@
       ! Integrate the linearised equations along the recorded trajectory.
                time = 0.0_dp
                do istep = 1, nst
-                  call self%bf%install(istep)
+                  call self%bf%set_state(istep)
                   call nek_advance()
                   ! Set restart fields if present.
                   if (istep <= nrst) call self%get_rst(vec_in, istep)
@@ -315,7 +314,7 @@
                call nek2vec(vec_out, vxp, vyp, vzp, prp, tp)
 
       ! Compute restart fields (continues the replay past T), end the replay.
-               call self%compute_rst(vec_out, nrst, transpose=trans)
+               call self%compute_rst(vec_out, nrst, trans=trans)
                call self%bf%replay_end()
 
       ! [ M - I ] dx   or   [ M^T - I ] v

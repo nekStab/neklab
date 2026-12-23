@@ -245,7 +245,6 @@ submodule(neklab_linops) lns_operator
          n = lx1*ly1*lz1*nelv
          allocate (tx(lv), ty(lv), tz(lv), source=0.0_dp)
          fx = 0.0_dp; fy = 0.0_dp; fz = 0.0_dp
-         call ensure_dealias_rx()
 
       ! B (U.grad) u
          call convect_new(fx, ux, .false., bx, by, bz, .false.)
@@ -282,22 +281,5 @@ submodule(neklab_linops) lns_operator
          call opadd2(fx, fy, fz, tx, ty, tz)
          if (.not. if3d) fz = 0.0_dp
          end procedure
-
-      !------------------------------------------------
-      !-----     HELPERS (private to submodule)   -----
-      !------------------------------------------------
-
-         subroutine ensure_dealias_rx()
-      !! convect_new needs the geometric factors of the dealiasing mesh. They are
-      !! normally set during the first time step; force them when the operator is
-      !! used before any step (e.g. unit tests in the istep == 0 block).
-         logical :: ifgeom_save
-         if (dealias_rx_ready .and. .not. ifmvbd) return
-         ifgeom_save = ifgeom
-         ifgeom = .true.
-         call set_dealias_rx
-         ifgeom = ifgeom_save
-         dealias_rx_ready = .true.
-         end subroutine ensure_dealias_rx
 
       end submodule lns_operator

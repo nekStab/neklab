@@ -23,6 +23,7 @@
          integer, parameter :: lp = lx2*ly2*lz2*lelv
          integer, parameter :: lxyz = lx1*ly1*lz1
       
+         public :: LNS_compute_rst, LNS_get_rst
          public :: apply_exptA
          public :: compute_LNS_conv
          public :: compute_LNS_gradp
@@ -53,8 +54,6 @@
             procedure, pass(self), public :: init => init_exptA
             procedure, pass(self), public :: matvec => exptA_matvec
             procedure, pass(self), public :: rmatvec => exptA_rmatvec
-            procedure, pass(self), public :: compute_rst => exptA_compute_rst
-            procedure, pass(self), public :: get_rst => exptA_get_rst
          end type exptA_linop
       
       ! --> Type-bound procedures: exponential_propagator.f90
@@ -80,19 +79,6 @@
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine
-
-            module subroutine exptA_compute_rst(self, vec_out, nrst, transpose)
-               class(exptA_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-               integer, intent(in) :: nrst
-               logical, optional, intent(in) :: transpose
-            end subroutine
-
-            module subroutine exptA_get_rst(self, vec_in, istep)
-               class(exptA_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               integer, intent(in) :: istep
-            end subroutine
          end interface
 
       !---------------------------------------------------------
@@ -108,8 +94,6 @@
             procedure, pass(self), public :: init => init_exptA_temp
             procedure, pass(self), public :: matvec => exptA_temp_matvec
             procedure, pass(self), public :: rmatvec => exptA_temp_rmatvec
-            procedure, pass(self), public :: compute_rst => exptA_temp_compute_rst
-            procedure, pass(self), public :: get_rst => exptA_temp_get_rst
          end type exptA_temp_linop
       
       ! --> Type-bound procedures: exponential_propagator_temp.f90
@@ -134,19 +118,6 @@
                class(exptA_temp_linop), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
-            end subroutine
-
-            module subroutine exptA_temp_compute_rst(self, vec_out, nrst, transpose)
-               class(exptA_temp_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-               integer, intent(in) :: nrst
-               logical, optional, intent(in) :: transpose
-            end subroutine
-
-            module subroutine exptA_temp_get_rst(self, vec_in, istep)
-               class(exptA_temp_linop), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               integer, intent(in) :: istep
             end subroutine
          end interface
       
@@ -193,6 +164,74 @@
          end interface
       
       contains
+
+      !---------------------------------------------------------------------
+      !-----     RESTART FIELDS OF THE LINEARISED PROPAGATORS          -----
+      !---------------------------------------------------------------------
+
+         subroutine LNS_compute_rst(vec_out, nrst, trans, solve_temperature)
+            type(nek_dvector), intent(inout) :: vec_out
+            integer, intent(in) :: nrst
+            logical, optional, intent(in) :: trans
+            logical, optional, intent(in) :: solve_temperature
+      ! internal
+            character(len=*), parameter :: this_procedure = 'LNS_compute_rst'
+            type(nek_dvector), allocatable :: vec_rst
+            character(len=128) :: msg
+            real(dp) :: endtime
+            integer :: irst, nst
+            logical :: transpose, baseflow
+
+            if (nrst < 1 .or. .not. vec_out%has_rst_storage()) return
+            write(msg,'(A,I0,A)') 'Run ', nrst, ' extra step(s) to fill up restart arrays.'
+            call nek_log_debug(msg, this_module, this_procedure)
+
+      ! Current configuration (setup_linear_solver resets what is not passed).
+            nst       = nsteps
+            endtime   = param(10)
+            baseflow  = ifbase
+            call setup_linear_solver(endtime           = endtime + nrst*dt,
+     &                               transpose         = trans,
+     &                               solve_baseflow    = baseflow,
+     &                               solve_temperature = solve_temperature,
+     &                               recompute_dt      = .false.,
+     &                               silent            = .true.)
+            nsteps = nst
+
+            allocate(vec_rst); call vec_rst%init()
+            do irst = 1, nrst
+               istep = nst + irst
+               call nek_advance()
+               call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
+               call vec_out%save_rst(vec_rst, irst)
+            end do
+            call vec_rst%free(); deallocate(vec_rst)
+
+      ! Back to the end time.
+            call setup_linear_solver(endtime           = endtime,
+     &                               transpose         = trans,
+     &                               solve_baseflow    = baseflow,
+     &                               solve_temperature = solve_temperature,
+     &                               recompute_dt      = .false.,
+     &                               silent            = .true.)
+            istep = nst; time = endtime
+         end subroutine LNS_compute_rst
+
+         subroutine LNS_get_rst(vec_in, irst)
+            type(nek_dvector), intent(in) :: vec_in
+            integer, intent(in) :: irst
+      ! internal
+            type(nek_dvector), allocatable :: vec_rst
+            if (.not. vec_in%has_rst_fields()) return
+            allocate(vec_rst); call vec_rst%init()
+            call vec_in%get_rst(vec_rst, irst)
+            call vec2nek(vxp, vyp, vzp, prp, tp, vec_rst)
+            call vec_rst%free(); deallocate(vec_rst)
+         end subroutine LNS_get_rst
+
+      !-------------------------------------------------------------------
+      !-----     HELPERS FOR THE RAW LINEARISED NS OPERATOR          -----
+      !-------------------------------------------------------------------
       
          subroutine apply_exptA(vec_out, A, vec_in, tau, info, trans)
       !! Subroutine for the exponential propagator that conforms with the abstract interface
@@ -208,12 +247,9 @@
             integer, intent(out) :: info
       !! Information flag
             logical, optional, intent(in) :: trans
-            logical :: transpose
       !! Direct or Adjoint?
-      
-      ! optional argument
-            transpose = optval(trans, .false.)
-      
+      ! internal
+            character(len=*), parameter :: this_procedure = 'apply_exptA'
       ! time integrator
             select type (vec_in)
             type is (nek_dvector)
@@ -222,19 +258,19 @@
                   select type (A)
                   class is (abstract_exptA_linop_rdp)
                      A%tau = tau
-                     if (transpose) then
+                     if (optval(trans, .false.)) then
                         call A%rmatvec(vec_in, vec_out)
                      else
                         call A%matvec(vec_in, vec_out)
                      end if
                   class default
-                     call type_error('A','abstract_exptA_linop','INOUT',this_module,'apply_exptA')
+                     call type_error('A','abstract_exptA_linop','INOUT',this_module,this_procedure)
                   end select
                class default
-                  call type_error('vec_out','nek_dvector','OUT',this_module,'apply_exptA')
+                  call type_error('vec_out','nek_dvector','OUT',this_module,this_procedure)
                end select
             class default
-               call type_error('vec_in','nek_dvector','IN',this_module,'apply_exptA')
+               call type_error('vec_in','nek_dvector','IN',this_module,this_procedure)
             end select
          end subroutine apply_exptA
       

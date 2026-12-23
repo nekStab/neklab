@@ -77,28 +77,16 @@
             procedure, pass(self), public :: response => nonlinear_map
             procedure, pass(self), public :: sync_jacobian => sync_nek_jacobian
          end type nek_system
-      
-      ! --> Type: nek_jacobian
-         type, extends(abstract_jacobian_linop_rdp), public :: nek_jacobian
-            type(nek_system_settings), private :: opts
-         contains
-            private
-            procedure, pass(self), public :: matvec => jac_exptA_matvec
-            procedure, pass(self), public :: rmatvec => jac_exptA_rmatvec
-            procedure, pass(self), public :: compute_rst => jac_exptA_compute_rst
-            procedure, pass(self), public :: get_rst => jac_exptA_get_rst
-         end type nek_jacobian
-      
-      ! --> Type-bound procedures for nek_system & nek_jacobian
+
+      ! --> Type-bound procedures for nek_system
          interface
-            ! nek_system
-            module subroutine init_nek_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
+            module subroutine init_nek_system(self, endtime, cfl_limit, recompute_dt, p2v_factor, newton_tol_factor)
                class(nek_system), intent(inout) :: self
                real(dp), optional, intent(in) :: endtime
                real(dp), optional, intent(in) :: cfl_limit
+               logical,  optional, intent(in) :: recompute_dt
                real(dp), optional, intent(in) :: p2v_factor
                real(dp), optional, intent(in) :: newton_tol_factor
-               logical,  optional, intent(in) :: recompute_dt
             end subroutine
             
             module subroutine nonlinear_map(self, vec_in, vec_out, atol)
@@ -111,8 +99,19 @@
             module subroutine sync_nek_jacobian(self)
                class(nek_system), intent(inout) :: self
             end subroutine sync_nek_jacobian
+         end interface
       
-            ! nek_jacobian
+      ! --> Type: nek_jacobian
+         type, extends(abstract_jacobian_linop_rdp), public :: nek_jacobian
+            type(nek_system_settings), private :: opts
+         contains
+            private
+            procedure, pass(self), public :: matvec => jac_exptA_matvec
+            procedure, pass(self), public :: rmatvec => jac_exptA_rmatvec
+         end type nek_jacobian
+      
+      ! --> Type-bound procedures for nek_jacobian
+         interface     
             module subroutine jac_exptA_matvec(self, vec_in, vec_out)
                class(nek_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -124,26 +123,13 @@
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_rmatvec
-
-            module subroutine jac_exptA_compute_rst(self, vec_out, nrst, transpose)
-               class(nek_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-               integer, intent(in) :: nrst
-               logical, optional, intent(in) :: transpose
-            end subroutine
-
-            module subroutine jac_exptA_get_rst(self, vec_in, istep)
-               class(nek_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               integer, intent(in) :: istep
-            end subroutine
          end interface
 
       !--------------------------------------------------------------------
       !-----     NEKLAB SYSTEM FOR FIXED-POINTS with TEMP field     -------
       !--------------------------------------------------------------------
       
-      ! --> Type: nek_system
+      ! --> Type: nek_temp_system
          type, extends(abstract_system_rdp), public :: nek_temp_system
             type(nek_system_settings), private :: opts
          contains
@@ -152,28 +138,16 @@
             procedure, pass(self), public :: response => nonlinear_map_temp
             procedure, pass(self), public :: sync_jacobian => sync_nek_temp_jacobian
          end type nek_temp_system
-      
-      ! --> Type: nek_jacobian
-         type, extends(abstract_jacobian_linop_rdp), public :: nek_temp_jacobian
-            type(nek_system_settings), private :: opts
-         contains
-            private
-            procedure, pass(self), public :: matvec => jac_exptA_temp_matvec
-            procedure, pass(self), public :: rmatvec => jac_exptA_temp_rmatvec
-            procedure, pass(self), public :: compute_rst => jac_exptA_temp_compute_rst
-            procedure, pass(self), public :: get_rst => jac_exptA_temp_get_rst
-         end type nek_temp_jacobian
-      
-      ! --> Type-bound procedures for nek_system & nek_jacobian
+
+      ! --> Type-bound procedures for nek_temp_system
          interface
-            ! nek_temp_system
-            module subroutine init_nek_temp_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt)
+            module subroutine init_nek_temp_system(self, endtime, cfl_limit, recompute_dt, p2v_factor, newton_tol_factor)
                class(nek_temp_system), intent(inout) :: self
                real(dp), optional, intent(in) :: endtime
                real(dp), optional, intent(in) :: cfl_limit
+               logical,  optional, intent(in) :: recompute_dt
                real(dp), optional, intent(in) :: p2v_factor
                real(dp), optional, intent(in) :: newton_tol_factor
-               logical, optional, intent(in) :: recompute_dt
             end subroutine
 
             module subroutine nonlinear_map_temp(self, vec_in, vec_out, atol)
@@ -186,8 +160,19 @@
             module subroutine sync_nek_temp_jacobian(self)
                class(nek_temp_system), intent(inout) :: self
             end subroutine sync_nek_temp_jacobian
-            
-            ! nek_temp_jacobian
+         end interface
+      
+      ! --> Type: nek_temp_jacobian
+         type, extends(abstract_jacobian_linop_rdp), public :: nek_temp_jacobian
+            type(nek_system_settings), private :: opts
+         contains
+            private
+            procedure, pass(self), public :: matvec => jac_exptA_temp_matvec
+            procedure, pass(self), public :: rmatvec => jac_exptA_temp_rmatvec
+         end type nek_temp_jacobian
+      
+      ! --> Type-bound procedures for nek_temp_jacobian
+         interface
             module subroutine jac_exptA_temp_matvec(self, vec_in, vec_out)
                class(nek_temp_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -199,25 +184,13 @@
                class(abstract_vector_rdp), intent(in) :: vec_in
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_exptA_temp_rmatvec
-
-            module subroutine jac_exptA_temp_compute_rst(self, vec_out, nrst, transpose)
-               class(nek_temp_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(inout) :: vec_out
-               integer, intent(in) :: nrst
-               logical, optional, intent(in) :: transpose
-            end subroutine
-
-            module subroutine jac_exptA_temp_get_rst(self, vec_in, istep)
-               class(nek_temp_jacobian), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: vec_in
-               integer, intent(in) :: istep
-            end subroutine
          end interface
 
       !-----------------------------------------------------
       !-----     NEKLAB SYSTEM FOR PERIODIC ORBITS   -------
       !-----------------------------------------------------
       
+      ! --> Type: nek_upo_system
          type, extends(abstract_system_rdp), public :: nek_upo_system
             type(nek_system_settings), private :: opts
          contains
@@ -228,26 +201,7 @@
             procedure, pass(self), public :: outpost_baseflow => outpost_fourier_upo
          end type nek_upo_system
 
-         type, extends(abstract_jacobian_linop_rdp), public :: nek_upo_jacobian
-            type(nek_system_settings), private :: opts
-            class(nek_trajectory), allocatable :: bf
-            !! Base-flow trajectory recorded by the last residual evaluation
-            integer, private :: bf_stamp = -1
-            !! opts%bf_stamp the storage was built for
-            type(nek_ext_dvector), private :: fdot_end
-            !! f(X(T)), computed once after the residual evaluation
-            type(nek_ext_dvector), private :: xref_phase, fref_phase
-            !! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
-            logical, private :: has_phase_ref = .false.
-         contains
-            private
-            procedure, pass(self), public :: matvec => jac_direct_map
-            procedure, pass(self), public :: rmatvec => jac_adjoint_map
-            procedure, pass(self), public :: compute_rst => jac_compute_rst
-            procedure, pass(self), public :: get_rst => jac_get_rst
-         end type nek_upo_jacobian
-      
-      ! --> Type-bound procedures for nek_upo_system & nek_upo_jacobian
+      ! --> Type-bound procedures for nek_upo_system
          interface
             module subroutine init_nek_upo_system(self, endtime, cfl_limit, p2v_factor, newton_tol_factor, recompute_dt,
      &                                            baseflow_mode, fourier_kmax, fourier_tol, fourier_stride,
@@ -290,6 +244,39 @@
                real(dp), intent(in) :: atol
             end subroutine nonlinear_map_upo
 
+            module subroutine sync_nek_upo_jacobian(self)
+               class(nek_upo_system), intent(inout) :: self
+            end subroutine sync_nek_upo_jacobian
+
+            module subroutine outpost_fourier_upo(self, prefix)
+               class(nek_upo_system), intent(inout) :: self
+               character(len=3), intent(in) :: prefix
+            end subroutine outpost_fourier_upo
+         end interface
+
+      ! --> Type: nek_upo_jacobian
+         type, extends(abstract_jacobian_linop_rdp), public :: nek_upo_jacobian
+            type(nek_system_settings), private :: opts
+            class(nek_trajectory), allocatable :: bf
+            !! Base-flow trajectory recorded by the last residual evaluation
+            integer, private :: bf_stamp = -1
+            !! opts%bf_stamp the storage was built for
+            type(nek_ext_dvector), private :: fdot_end
+            !! f(X(T)), computed once after the residual evaluation
+            type(nek_ext_dvector), private :: xref_phase, fref_phase
+            !! Phase condition F_T = < f(x_ref), u - u_ref >: x_ref defines a fixed Poincare section.
+            logical, private :: has_phase_ref = .false.
+         contains
+            private
+            procedure, pass(self), public :: matvec => jac_direct_map
+            procedure, pass(self), public :: rmatvec => jac_adjoint_map
+            ! auxiliary TBP required since we need to install the baseflow
+            procedure, pass(self), public :: compute_rst => jac_upo_compute_rst
+            procedure, pass(self), public :: get_rst => jac_upo_get_rst
+         end type nek_upo_jacobian
+      
+      ! --> Type-bound procedures for nek_upo_jacobian
+         interface
             module subroutine jac_direct_map(self, vec_in, vec_out)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
@@ -302,27 +289,18 @@
                class(abstract_vector_rdp), intent(inout) :: vec_out
             end subroutine jac_adjoint_map
 
-            module subroutine jac_compute_rst(self, vec_out, nrst, transpose)
+            module subroutine jac_upo_compute_rst(self, vec_out, nrst, trans)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(inout) :: vec_out
                integer, intent(in) :: nrst
-               logical, optional, intent(in) :: transpose
+               logical, optional, intent(in) :: trans
             end subroutine
 
-            module subroutine jac_get_rst(self, vec_in, istep)
+            module subroutine jac_upo_get_rst(self, vec_in, istep)
                class(nek_upo_jacobian), intent(inout) :: self
                class(abstract_vector_rdp), intent(in) :: vec_in
                integer, intent(in) :: istep
             end subroutine
-
-            module subroutine sync_nek_upo_jacobian(self)
-               class(nek_upo_system), intent(inout) :: self
-            end subroutine sync_nek_upo_jacobian
-
-            module subroutine outpost_fourier_upo(self, prefix)
-               class(nek_upo_system), intent(inout) :: self
-               character(len=3), intent(in) :: prefix
-            end subroutine outpost_fourier_upo
          end interface
       
       contains
