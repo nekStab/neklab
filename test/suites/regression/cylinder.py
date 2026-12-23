@@ -49,23 +49,22 @@ NEWTON_FP = Analysis(
       inputs={"BF.fld": f"{NEWTON_FP_REF}/BF_ref.fld"},
    ),
    full=dict(
-      settings={"if_load_BF": False, "noise_level": 0.0},     # start from useric
+      settings={"if_load_BF": False, "noise_level": 0.0, "n_warmup": 40},     # start from useric
    ),
 )
 
 
 # --- Eigenpairs of the base flow (direct and adjoint, one run) -------------------
-# The .usr is still a stub: it does not report its results yet, so both tests fail.
+# The sign of Im(lambda) in a pair is a convention of LightKrylov: |Im| is compared.
 EIGS_REF = "cylinder/eigs"
-NEV = 2                    # leading modes checked by the full test
+NEV = 2                    # eigenvalues checked by the full test: one complex pair
 NMODES = NEV // 2          # complex modes
 MODES = ("dir", "adj")
-PARTS = ("re", "im")
 
 def eigenvalues(nev, tol):
-   """{result: tol}: Re and Im (signed) of lambda for eigs vectors 1..nev, both sides."""
+   """{result: tol}: Re and |Im| of lambda for eigs vectors 1..nev, both sides."""
    return {f"{mode}_lambda_{i}_{part}": tol
-           for mode in MODES for i in range(1, nev + 1) for part in PARTS}
+           for mode in MODES for i in range(1, nev + 1) for part in ("re", "abs_im")}
 
 def amplitude_errors(high):
    """{result: high}: amplitude error of the leading mode against the reference."""
@@ -91,6 +90,7 @@ EIGS = Analysis(
    saves_fields=MODE_FILES,
    # the .usr reports <mode>_mode_amp_err when ref_<mode>1_re/_im.fld exist
    reference_fields={f"ref_{name}": f"{EIGS_REF}/{name}" for name in MODE_FILES.values()},
+   checks=["eigs.adjoint_matches_direct"],
    compare=eigenvalues(NEV, tol=1e-7),
    field_errors=amplitude_errors(high=1e-6),
    full=dict(
@@ -120,12 +120,13 @@ NEWTON_UPO = Analysis(
       "ref_UPO.fld":        "cylinder/newton_upo/UPO_ref.fld",
       "ref_UPO_period.txt": "cylinder/newton_upo/UPO_period_ref.txt",
    },
-   checks=["newton_upo.started_off_periodic_orbit"],
+   checks=["newton_upo.started_off_periodic_orbit", "newton_upo.baseflow_mode"],
    compare={"upo_period": 1e-6, "upo_norm": 1e-6},          # fast: x10
    field_errors={"upo_period_error": 1e-6, "upo_error": 1e-5},
    fast=dict(
       # the defaults of the .usr: start from the converged orbit + noise,
       # period shifted by period_shift
+      settings={"bf_mode": 0},
       inputs={
          "UPO.fld":        "cylinder/newton_upo/UPO_ref.fld",
          "UPO_period.txt": "cylinder/newton_upo/UPO_period_ref.txt",
@@ -135,8 +136,8 @@ NEWTON_UPO = Analysis(
    ),
    full=dict(
       # the example: BF_1cyl.fld + guessed period, no noise
-      settings={"if_load_BF": False, "period_file": "",
-                "noise_level": 0.0, "period_shift": 0.0},
+      settings={"bf_mode": 0, "if_load_BF": False, "period_file": "",
+                "noise_level": 0.0, "period_shift": 0.0, "n_warmup": 20},
    ),
 )
 
@@ -154,7 +155,8 @@ NEWTON_UPO_FOURIER = Analysis(
       "ref_UPO.fld":        f"{NEWTON_UPO_REF}/UPO_ref.fld",
       "ref_UPO_period.txt": f"{NEWTON_UPO_REF}/UPO_period_ref.txt",
    },
-   checks=["newton_upo.started_off_periodic_orbit", "newton_upo.fourier_modes_ready"],
+   checks=["newton_upo.started_off_periodic_orbit", "newton_upo.baseflow_mode",
+           "newton_upo.fourier_modes_ready"],
    compare={"upo_period": 1e-6, "upo_norm": 1e-6},          # its own values.json
    field_errors={"upo_period_error": 1e-6, "upo_error": 1e-5},
    bounds={"upo_fourier_err": (0.0, 1e-8)},
@@ -168,7 +170,7 @@ NEWTON_UPO_FOURIER = Analysis(
    ),
    full=dict(
       settings={"bf_mode": 1, "if_load_BF": False, "period_file": "",
-                "noise_level": 0.0, "period_shift": 0.0},
+                "noise_level": 0.0, "period_shift": 0.0, "n_warmup": 20},
    ),
 )
 

@@ -32,12 +32,13 @@ c-----------------------------------------------------------------------
       module neklab_test_helpers
       use LightKrylov, only: dp
       use LightKrylov, only: abstract_vector_rdp, abstract_system_rdp
+      use LightKrylov, only: abstract_linop_rdp, abstract_jacobian_linop_rdp
       use neklab
       implicit none
       private
 
       public :: check, report, check_linop, check_taylor
-      public :: tests_completed
+      public :: tests_completed, check_restart
       public :: log_section, log_setting
       public :: taylor_orders, load_dvec, zmode_amp_error, report_eigs
 
@@ -149,6 +150,64 @@ c     min_order (the smallest steps may level off at the solver tolerance)
       call check(name, chk, info=msg)
       call nek_log_message('')
       end subroutine check_taylor
+
+c-----------------------------------------------------------------------
+      subroutine check_restart(name, A_half, A_full, x, tol, adjoint)
+c     Restart storage: two runs over T/2 = one run over T, at the same dt.
+c     A_half, A_full: the same operator (exptA or Jacobian) over T/2 and T
+      character(len=*), intent(in) :: name
+      class(abstract_linop_rdp), intent(inout) :: A_half, A_full
+      type(nek_dvector), intent(in) :: x
+      real(dp), intent(in) :: tol
+      logical, intent(in), optional :: adjoint
+      include 'SIZE'
+      include 'INPUT'
+      type(nek_dvector), allocatable :: x0, xm, y, y_ref
+      real(dp) :: err_on, err_off
+      integer :: k
+      logical :: adj
+      character(len=128) :: msg
+      adj = .false.
+      if (present(adjoint)) adj = adjoint
+      allocate(x0, xm, y, y_ref)
+      call x0%init(use_rst=.true.); call xm%init(use_rst=.true.)
+      call y%init(); call y_ref%init()
+c     a Jacobian returns a history only if its input has one. Any history
+c     will do, since both runs start from it: take x itself
+      call x0%axpby(1.0_dp, x, 0.0_dp)
+      do k = 1, abs(int(param(27))) - 1
+         call x0%save_rst(x, k)
+      end do
+      call propagate(A_half, x0, xm)
+      call propagate(A_half, xm, y)              ! with the history of xm
+      call propagate(A_full, x0, y_ref)
+      call y%sub(y_ref)
+      err_on = y%norm()/y_ref%norm()
+      call xm%clear_rst_fields()
+      call propagate(A_half, xm, y)              ! without
+      call y%sub(y_ref)
+      err_off = y%norm()/y_ref%norm()
+      call report(trim(name)//'.restart_err_on', err_on)
+      call report(trim(name)//'.restart_err_off', err_off)
+      write(msg, '(2(A,ES9.2))') 'err_on ', err_on, ', err_off ', err_off
+      call check(trim(name)//'.restart', err_on <= tol .and. err_off > tol, tol=tol, info=msg)
+      call x0%free(); call xm%free(); call y%free(); call y_ref%free()
+      contains
+         subroutine propagate(A, u, v)
+         class(abstract_linop_rdp), intent(inout) :: A
+         type(nek_dvector), intent(in) :: u
+         type(nek_dvector), intent(inout) :: v
+         if (adj) then
+            call A%rmatvec(u, v)
+         else
+            call A%matvec(u, v)
+         end if
+         select type (A)
+         class is (abstract_jacobian_linop_rdp)
+            call v%add(u)                        ! (P - I) u + u
+         end select
+         end subroutine propagate
+      end subroutine check_restart
 
 c-----------------------------------------------------------------------
       subroutine tests_completed()
