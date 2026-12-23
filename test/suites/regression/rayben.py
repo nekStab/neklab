@@ -31,7 +31,7 @@ LAMBDA_TOL = 5.0e-4        # time stepping at dt = 1e-2: about 2e-5 expected
 
 RAYBEN = Case(
    folder="regression/rayBen_steady_stability",
-   name="Core_Cylinder_RayBen",
+   name="rayBen",
    par={
       "GENERAL":     {"stopAt": "endTime", "endTime": 1.0, "dt": 1.0e-2, "variableDt": "no"},
       "VELOCITY":    {"viscosity": math.sqrt(PR / RA), "residualProj": "no"},
@@ -54,7 +54,7 @@ def exact(nev):
 
 EIGS = Analysis(
    case=RAYBEN,
-   name="Core_Cylinder_Eigs",
+   name="Core_RayBen_Eigs",
    reference=EIGS_REF,
    # mode 1 of each side: <mode>rayBen0.f00001 (outpost_nek)
    saves_fields={f"{m}rayBen0.f00001": f"{m}1.fld" for m in MODES},
