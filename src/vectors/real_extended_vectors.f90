@@ -175,6 +175,7 @@
          end if
 
          call random_number(self%T)
+         call bcast(self%T, wdsize)
          
       ! clear restart fields if present (before scal, which also scales them)
          if (allocated(self%rst)) self%rst%nrst = 0
