@@ -1,0 +1,271 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- Rayleigh-Benard convection, stability analysis of the
+c     conduction state (exptA_temp_linop: velocity + temperature)
+c
+c     full: from noise, converge 2 modes
+c     fast: from the reference leading modes (x0.fld, y0.fld), converge 1 mode
+c
+c     Unit square, hot bottom y = 0 (T = 1), cold top y = 1 (T = 0), no slip;
+c     symmetry and insulated at x = 0 and x = 1. Base flow u = 0, T = 1 - y,
+c     built here. Free-fall units: buoyancy T e_y, viscosity sqrt(Pr/Ra),
+c     conductivity 1/sqrt(Ra Pr) in the .par (Ra = 5000, Pr = 1).
+c
+c     The modes are cos(m pi x) rolls: real and simple (a periodic box would
+c     give degenerate pairs), so a mode is defined up to its sign. The exact
+c     growth rates are in the suite (suites/regression/rayben.py).
+c
+c     In these units the linearised problem is self-adjoint: the direct and
+c     adjoint modes are the same. This checks the adjoint coupling terms, but
+c     not that rmatvec runs the adjoint equations (the core_*_temp unit tests
+c     do).
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'ADJOINT'
+
+      ! Linear operator
+      type(exptA_temp_linop), allocatable :: exptA
+      ! State vectors
+      type(nek_dvector), allocatable :: bf, x0, dir1
+      ! Eigenvectors
+      type(nek_dvector), allocatable :: eigvecs(:)
+      complex(dp), allocatable :: eigvals(:)
+      real(dp), allocatable :: residuals(:)
+      complex(dp) :: lambda1(2)
+      real(dp) :: diff
+      integer :: info, imode, ix, iy, iz, e
+      logical :: if_adjoint, have_ref
+      character(len=3) :: fpfx
+      character(len=128) :: key, ref_fld
+
+c     ---- Settings -----------------------------------------------------
+      integer  :: kdim    = 64
+      integer  :: nev     = 1          ! full: 2
+      logical  :: load_x0 = .true.     ! full: .false.
+      logical  :: use_rst = .false.    ! allocate storage for lagged data
+      real(dp) :: tau     = 1.0_dp     ! integration time of exptA (n dt)
+      real(dp) :: im_tol  = 1.0e-6_dp  ! |Im(lambda_1)|
+      real(dp) :: adj_tol = 1.0e-4_dp  ! |lambda_adj - lambda_dir|
+      real(dp) :: mode_tol = 1.0e-3_dp ! | mode_adj - mode_dir |
+c     -------------------------------------------------------------------
+
+      if (istep.eq.0) then
+         call log_section('eigs test settings (Rayleigh-Benard)')
+         call log_setting('kdim', kdim)
+         call log_setting('nev', nev)
+         call log_setting('load_x0', load_x0)
+         call log_setting('tau', tau)
+         call log_setting('im_tol', im_tol)
+         call log_setting('adj_tol', adj_tol)
+         call log_setting('mode_tol', mode_tol)
+
+         allocate(bf, x0, dir1, eigvecs(nev))
+         call bf%init(); call x0%init(); call dir1%init()
+         call nek_init_basis(eigvecs, use_rst=use_rst)
+
+         ! Base flow: conduction state, and its gradient for the adjoint
+         do e  = 1, nelv
+         do iz = 1, lz1
+         do iy = 1, ly1
+         do ix = 1, lx1
+            vx(ix,iy,iz,e)  = 0.0_dp
+            vy(ix,iy,iz,e)  = 0.0_dp
+            vz(ix,iy,iz,e)  = 0.0_dp
+            t(ix,iy,iz,e,1) = 1.0_dp - ym1(ix,iy,iz,e)
+         end do
+         end do
+         end do
+         end do
+         call rzero(pr, lx2*ly2*lz2*nelv)
+         call gradm1(dTdx, dTdy, dTdz, t)
+         call nek2vec(bf, vx, vy, vz, pr, t)
+         call report('bf_norm', bf%norm())
+
+         ! Exponential propagator, time step of the .par (no velocity: no CFL)
+         exptA = exptA_temp_linop(tau=tau, baseflow=bf)
+         call exptA%init(recompute_dt=.false.)
+
+         do imode = 1, 2
+            fpfx        = merge('dir',    'adj',    imode==1)
+            ref_fld     = merge('x0.fld', 'y0.fld', imode==1)
+            if_adjoint  = (imode == 2)
+            key = '---- eigs: '//fpfx//' ----'
+            call nek_log_message(key, procedure='main')
+
+            call zero_basis(eigvecs)
+
+            ! Stability analysis.
+            if (load_x0) then
+               ! Load initial guess
+               call load_fld(trim(ref_fld)//' U P T')
+               call nek2vec(x0, vx, vy, vz, pr, t)
+               call eigs(exptA, eigvecs, eigvals, residuals, info,
+     &                  kdim=kdim, write_intermediate=.true.,
+     &                  transpose = if_adjoint, x0=x0)
+            else
+               call eigs(exptA, eigvecs, eigvals, residuals, info,
+     &                  kdim=kdim, write_intermediate=.true.,
+     &                  transpose = if_adjoint)
+            end if
+
+            ! Transform eigenspectrum to continuous-time representation.
+            eigvals = log(eigvals)/exptA%tau
+            lambda1(imode) = eigvals(1)
+
+            ! Export eigenfunctions to disk.
+            call outpost_nek(eigvecs(:nev), fpfx)
+            if (nid == 0) call rename('eigs_output.txt', fpfx//'_eigs_output.txt')
+
+            ! eigenvalues, residuals
+            call report_eigs(fpfx, eigvals(:nev), residuals(:nev))
+
+            ! error of the leading mode against the reference, if provided
+            ref_fld = 'ref_'//fpfx//'1.fld'
+            inquire(file=trim(ref_fld), exist=have_ref)
+            if (have_ref) then
+               call load_fld(trim(ref_fld)//' U P T')
+               call nek2vec(x0, vx, vy, vz, pr, t)
+               call report(fpfx//'_mode_err', mode_error(eigvecs(1), x0))
+            end if
+
+            if (imode == 1) call dir1%axpby(1.0_dp, eigvecs(1), 0.0_dp)
+         end do
+
+         ! the leading eigenvalue is real and unstable
+         write(key, '(A,2ES12.4)') 'lambda_1 = ', lambda1(1)
+         call check('eigs_rayben.leading_unstable', real(lambda1(1), dp) > 0.0_dp, info=key)
+         call check('eigs_rayben.leading_real', abs(aimag(lambda1(1))) <= im_tol,
+     &              tol=im_tol, info=key)
+
+         ! self-adjoint problem: same eigenvalue, same mode
+         diff = abs(lambda1(2) - lambda1(1))
+         write(key, '(A,ES9.2,A,ES9.2)') '|lambda_adj - lambda_dir| ', diff, ' > ', adj_tol
+         call check('eigs_rayben.adjoint_matches_direct', diff <= adj_tol, tol=adj_tol, info=key)
+         diff = mode_error(eigvecs(1), dir1)
+         call report('adj_dir_mode_diff', diff)
+         write(key, '(A,ES9.2,A,ES9.2)') '|mode_adj - mode_dir| ', diff, ' > ', mode_tol
+         call check('eigs_rayben.self_adjoint_mode', diff <= mode_tol, tol=mode_tol, info=key)
+
+         call bf%free(); call x0%free(); call dir1%free()
+         call nek_free_basis(eigvecs)
+         deallocate(bf, x0, dir1, eigvecs)
+         call tests_completed()
+      end if
+
+      return
+
+      contains
+
+         real(dp) function mode_error(u, v) result(err)
+c        |u/|u| -+ v/|v||, the smaller of the two: the sign is arbitrary
+         type(nek_dvector), intent(in) :: u, v
+         type(nek_dvector), allocatable :: d
+         real(dp) :: s
+         s = sign(1.0_dp, u%dot(v))
+         allocate(d); call d%init()
+         call d%axpby(1.0_dp/u%norm(), u, 0.0_dp)
+         call d%axpby(-s/v%norm(), v, 1.0_dp)
+         err = d%norm()
+         call d%free(); deallocate(d)
+         end function mode_error
+
+      end
+c-----------------------------------------------------------------------
+c     Linearised coupling between velocity and temperature:
+c                    velocity equation            temperature equation
+c        direct      +T' e_y       (userf)        -u'.grad T   (Nek)
+c        adjoint     -T+ grad T    (Nek, dTdx)    +v+          (userq)
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab, only: neklab_forcing
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, tp
+      include 'NEKUSE'          ! ffx, ffy, ffz, temp
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp .eq. 0) then
+         ffy = temp                       ! base flow
+      else if (.not. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         ffy = tp(ijke,1,jp)              ! direct: T' e_y
+      end if
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab, only: neklab_source
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, vyp
+      include 'NEKUSE'          ! qvol, avol
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      qvol = 0.0
+      avol = 0.0
+      if (jp .gt. 0 .and. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         qvol = vyp(ijke,jp)              ! adjoint: transpose of T' e_y
+      end if
+      call neklab_source(qvol, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     no slip; T = 1 at y = 0, T = 0 at y = 1. Perturbations: homogeneous.
+c     (not called on the symmetry sides)
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0 .and. y .lt. 0.5) temp = 1.0
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     not used: userchk sets the fields
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

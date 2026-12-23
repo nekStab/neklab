@@ -1,0 +1,188 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- restarts
+c
+c     exptA_linop, nek_jacobian: restart fields, two runs
+c     over tau against one run over 2 tau (check_restart), direct and adjoint.
+c     Case: 2D cylinder, steady base flow BF.fld.
+c
+c     Needs velocity residualProj = no (.par), and tau of at least lorder steps.
+c     Not tested: the restarts of nek_upo_jacobian (its own code).
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_restart.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: base_flow = 'BF.fld'
+      logical  :: test_adjoint     = .true.     ! rmatvec too
+      real(dp) :: tau              = 0.1_dp     ! integration time of one half run
+      real(dp) :: cfl_limit        = 0.5_dp
+      real(dp) :: ptol             = 1.0e-08_dp ! pressure tolerance
+      real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
+      real(dp) :: tol_expta        = 1.0e-12_dp ! exact (identical steps)
+      real(dp) :: tol_jac          = 1.0e-10_dp ! round-off of (P x - x) + x
+c     -------------------------------------------------------------------
+
+      type(nek_dvector), allocatable :: bf, x
+      type(exptA_linop), allocatable :: exptA, exptA2
+      type(nek_system),  allocatable :: sys, sys2
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_restart)')
+      call log_setting('base_flow', base_flow)
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('tau', tau)
+      call log_setting('cfl_limit', cfl_limit)
+      call log_setting('ptol', ptol)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('tol_expta', tol_expta)
+      call log_setting('tol_jac', tol_jac)
+
+      allocate(bf, x)
+      call bf%init(); call x%init()
+
+      ! ---- base flow
+      call load_fld(trim(base_flow))
+      call nek2vec(bf, vx, vy, vz, pr, t)
+
+      call x%rand(ifnorm=.true.)
+
+      ! ---- exptA over tau, and a copy over 2 tau at the same dt
+      exptA = exptA_linop(tau = tau, baseflow = bf)
+      call exptA%init(      cfl_limit        = cfl_limit,
+     &                      ptol             = ptol,
+     &                      p2v_factor       = p2v_factor)
+      exptA2 = exptA
+      exptA2%tau = 2.0_dp*tau
+      call exptA2%init(recompute_dt = .false.)
+      call check_restart('exptA_linop', exptA, exptA2, x, tol_expta)
+      if (test_adjoint) then
+         call check_restart('exptA_linop.adj', exptA, exptA2, x, tol_expta,
+     &                      adjoint=.true.)
+      end if
+
+      ! ---- Jacobian: the same, at the time step left by exptA. A copy of the
+      !      system, so that both use the same solver tolerances
+      sys = nek_system()
+      sys%jacobian = nek_jacobian()
+      sys%jacobian%X = bf
+      call sys%init(        endtime          = tau,
+     &                      cfl_limit        = cfl_limit,
+     &                      p2v_factor       = p2v_factor)
+      call sys%sync_jacobian()
+      sys2 = sys
+      call sys2%init(endtime = 2.0_dp*tau)
+      call sys2%sync_jacobian()
+      call check_restart('nek_system%jacobian', sys%jacobian, sys2%jacobian, x, tol_jac)
+      if (test_adjoint) then
+         call check_restart('nek_system%jacobian.adj', sys%jacobian, sys2%jacobian, x, tol_jac,
+     &                      adjoint=.true.)
+      end if
+
+      call bf%free(); call x%free()
+      deallocate(bf, x, exptA, exptA2, sys, sys2)
+
+      call tests_completed()
+      end
+c-----------------------------------------------------------------------
+      subroutine userf (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+
+      ffx = 0.0d0
+      ffy = 0.0d0
+      ffz = 0.0d0
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine useric (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux=1.0d0
+         uy=0.0d0
+         uz=0.0d0
+         temp=0.0d0
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc (ix,iy,iz,iside,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux = 1.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff = 0.0d0
+      utrans = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userq (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      qvol = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      include 'SIZE'
+      include 'TOTAL'
+      integer iel,ifc
+
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      return
+      end

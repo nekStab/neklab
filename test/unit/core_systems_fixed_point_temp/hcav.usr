@@ -1,0 +1,227 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- nek_temp_system
+c
+c     nek_dvector with temperature, nek_temp_system (linearization),
+c     nek_temp_jacobian (axioms).
+c     Case: heated cavity, steady base flow BF.fld, the reference of the
+c     regression test heatedCavity_steady_newton (Ra = 1e5). The time step is
+c     that of the .par. tau: see core_linops_expta_temp.
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_systems.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: base_flow = 'BF.fld'
+      logical  :: test_zero_map    = .true.     ! test zero invariant map
+      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
+      logical  :: verb             = .true.     ! verbose output
+      real(dp) :: tau              = 1.0_dp     ! integration time of the map (n dt)
+      real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
+      integer  :: ntrials_vec      = 10         ! vector axioms (cheap)
+      integer  :: ntrials_lin      = 2          ! operator axioms (time integrations)
+      real(dp) :: vec_tol          = 1.0e-10_dp ! vector axioms
+      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms (100*ptol)
+      real(dp) :: adj_tol          = 1.0e-2_dp  ! operator axioms: adjoint
+      real(dp) :: eps0             = 0.1_dp     ! initial perturbation for Taylor test
+      real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol in the Taylor test
+      real(dp) :: taylor_min_order = 1.8_dp     ! minimum acceptable order of convergence
+c     -------------------------------------------------------------------
+
+      type(nek_dvector),     allocatable :: bf, dvec
+      type(nek_temp_system), allocatable :: sys
+      real(dp), allocatable :: orders(:)
+      real(dp) :: maxerr(4)
+      logical  :: ok
+      character(len=128) :: this_test
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_systems_fixed_point_temp)')
+      call log_setting('base_flow', base_flow)
+      call log_setting('test_zero_map', test_zero_map)
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('verb', verb)
+      call log_setting('tau', tau)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('ntrials_vec', ntrials_vec)
+      call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('vec_tol', vec_tol)
+      call log_setting('lin_tol', lin_tol)
+      call log_setting('adj_tol', adj_tol)
+      call log_setting('eps0', eps0)
+      call log_setting('taylor_tol', taylor_tol)
+      call log_setting('taylor_min_order', taylor_min_order)
+
+      allocate(bf, dvec)
+      call bf%init(); call dvec%init()
+
+      ! ---- base flow, grad T for the adjoint
+      call load_fld(trim(base_flow))
+      call hcav_adjoint_setup()
+      call nek2vec(bf, vx, vy, vz, pr, t)
+
+      ! ---- nek_dvector_temp
+      this_test = 'nek_dvector_temp.axioms'
+      call dvec%zero()
+      ok = verify_vector_axioms(dvec,
+     &                      ntrials          = ntrials_vec,
+     &                      tolerance        = vec_tol,
+     &                      verbose          = verb)
+      call check(this_test, ok)
+
+      ! ---- nek_temp_system
+      sys = nek_temp_system()
+      sys%jacobian = nek_temp_jacobian()
+      sys%jacobian%X = bf
+      call sys%init(        endtime          = tau,
+     &                      p2v_factor       = p2v_factor,
+     &                      newton_tol_factor= 0.1_dp,
+     &                      recompute_dt     = .false.)
+
+      ! The linearization is only exact at a fixed point: |F(bf)| must be small
+      call sys%response(bf, dvec, taylor_tol)
+      call report('nek_temp_system.residual_bf', dvec%norm())
+
+      this_test = 'nek_temp_system.linearization'
+      call verify_system_linearization(sys,
+     &                      nsteps           = 6,
+     &                      eps0             = eps0,
+     &                      stepratio        = sqrt(0.1_dp),
+     &                      tolerance        = taylor_tol,
+     &                      verbose          = verb,
+     &                      orders           = orders)
+      call check_taylor(this_test, orders, taylor_min_order)
+
+      this_test = 'nek_temp_system%jacobian.axioms'
+      ok = verify_linop_axioms(sys%jacobian, bf,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      call bf%free(); call dvec%free()
+      deallocate(bf, dvec, sys)
+
+      call tests_completed()
+      end
+c-----------------------------------------------------------------------
+c     Heated cavity: unit square, hot wall x = 0 (T = 1), cold wall x = 1
+c     (T = 0), insulated top and bottom, no slip. Free-fall units: buoyancy
+c     T e_y, viscosity sqrt(Pr/Ra) and conductivity 1/sqrt(Ra Pr) in the .par.
+c
+c     Linearised coupling between velocity and temperature:
+c                    velocity equation            temperature equation
+c        direct      +T' e_y       (userf)        -u'.grad T   (Nek)
+c        adjoint     -T+ grad T    (Nek, dTdx)    +v+          (userq)
+c     Nek's adjoint reads grad T from dTdx, dTdy, dTdz (ADJOINT), which nobody
+c     sets: call hcav_adjoint_setup once the base flow is in t.
+c-----------------------------------------------------------------------
+      subroutine hcav_adjoint_setup()
+c     grad T of the base flow (in t) for Nek's adjoint
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'ADJOINT'
+      call gradm1(dTdx, dTdy, dTdz, t)
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab, only: neklab_forcing
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, tp
+      include 'NEKUSE'          ! ffx, ffy, ffz, temp
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp .eq. 0) then
+         ffy = temp                       ! base flow
+      else if (.not. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         ffy = tp(ijke,1,jp)              ! direct: T' e_y
+      end if
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab, only: neklab_source
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, vyp
+      include 'NEKUSE'          ! qvol, avol
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      qvol = 0.0
+      avol = 0.0
+      if (jp .gt. 0 .and. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         qvol = vyp(ijke,jp)              ! adjoint: transpose of T' e_y
+      end if
+      call neklab_source(qvol, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     no slip; T = 1 at x = 0, T = 0 at x = 1. Perturbations: homogeneous.
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0 .and. x .lt. 0.5) temp = 1.0
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     not used: userchk sets the fields
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

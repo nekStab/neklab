@@ -1,0 +1,267 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- nek_upo_system
+c
+c     nek_ext_dvector (axioms), nek_upo_system (linearization),
+c     nek_upo_jacobian (axioms with adjoint; border; Fourier against snapshots).
+c     Case: 2D cylinder, unsteady flow snapshot.fld.
+c
+c     The state is not on a periodic orbit and the period is only a guess:
+c     the checks hold for any trajectory. The Jacobian replays the trajectory
+c     of the last residual evaluation, so F(X) is evaluated before it is used.
+c
+c     Not tested: the restart fields of nek_upo_jacobian.
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_systems.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      character(len=128) :: snapshot = 'snapshot.fld'
+      logical  :: test_zero_map    = .true.     ! test zero invariant map
+      logical  :: test_adjoint     = .true.     ! test adjoint compatibility
+      logical  :: verb             = .true.     ! verbose output
+      real(dp) :: period           = 0.5_dp     ! guessed period
+      real(dp) :: cfl_limit        = 0.4_dp
+      real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
+      integer  :: ntrials_vec      = 10         ! vector axioms (cheap)
+      integer  :: ntrials_lin      = 2          ! operator axioms (time integrations)
+      real(dp) :: vec_tol          = 1.0e-11_dp ! vector axioms
+      real(dp) :: lin_tol          = 1.0e-06_dp ! operator axioms
+      real(dp) :: adj_tol          = 1.0e-3_dp  ! operator axioms: adjoint
+      integer  :: taylor_nsteps    = 5          ! Taylor test: number of eps
+      real(dp) :: eps0             = 1.0_dp     ! initial perturbation for Taylor test
+      real(dp) :: dperiod          = 0.1_dp     ! T component of the Taylor direction
+      real(dp) :: border_tol       = 1.0e-3_dp  ! adjoint with T = 1
+      real(dp) :: taylor_tol       = 1.0e-8_dp  ! solver atol of the residual evaluations
+      real(dp) :: taylor_min_order = 1.8_dp     ! minimum acceptable order of convergence
+      integer  :: fourier_kmax     = 16         ! Fourier base flow
+      real(dp) :: fourier_tol      = 1.0e-10_dp
+      real(dp) :: fourier_jac_tol  = 1.0e-5_dp  ! |J_fou dx - J_snap dx|/|J_snap dx|
+c     -------------------------------------------------------------------
+
+      type(nek_ext_dvector), allocatable :: bf, dvec, dx, y, y_fou
+      type(nek_upo_system),  allocatable :: sys, sys_fou
+      real(dp), allocatable :: orders(:)
+      real(dp) :: maxerr(4), err, a, b
+      logical  :: ok
+      character(len=128) :: this_test, msg
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_systems_periodic_orbit)')
+      call log_setting('snapshot', snapshot)
+      call log_setting('test_zero_map', test_zero_map)
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('verb', verb)
+      call log_setting('period', period)
+      call log_setting('cfl_limit', cfl_limit)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('ntrials_vec', ntrials_vec)
+      call log_setting('ntrials_lin', ntrials_lin)
+      call log_setting('vec_tol', vec_tol)
+      call log_setting('lin_tol', lin_tol)
+      call log_setting('adj_tol', adj_tol)
+      call log_setting('taylor_nsteps', taylor_nsteps)
+      call log_setting('eps0', eps0)
+      call log_setting('dperiod', dperiod)
+      call log_setting('border_tol', border_tol)
+      call log_setting('taylor_tol', taylor_tol)
+      call log_setting('taylor_min_order', taylor_min_order)
+      call log_setting('fourier_kmax', fourier_kmax)
+      call log_setting('fourier_tol', fourier_tol)
+      call log_setting('fourier_jac_tol', fourier_jac_tol)
+
+      allocate(bf, dvec, dx, y, y_fou)
+      call bf%init(); call dvec%init(); call dx%init()
+      call y%init(); call y_fou%init()
+
+      ! ---- state and guessed period
+      call load_fld(trim(snapshot))
+      call nek2vec(bf, vx, vy, vz, pr, t)
+      bf%T = period
+
+      ! ---- nek_ext_dvector
+      this_test = 'nek_ext_dvector.axioms'
+      call dvec%zero()
+      ok = verify_vector_axioms(dvec,
+     &                      ntrials          = ntrials_vec,
+     &                      tolerance        = vec_tol,
+     &                      verbose          = verb)
+      call check(this_test, ok)
+
+      ! ---- nek_upo_system, base flow of the Jacobian from snapshots
+      sys = nek_upo_system()
+      sys%jacobian = nek_upo_jacobian()
+      sys%jacobian%X = bf
+      call sys%init(        cfl_limit        = cfl_limit,
+     &                      p2v_factor       = p2v_factor,
+     &                      newton_tol_factor= 0.1_dp,
+     &                      baseflow_mode    = BF_SNAPSHOT)
+
+      ! taylor_orders evaluates F(X), then J(X) dx, then F(X + eps dx)
+      this_test = 'nek_upo_system.linearization'
+      call dx%rand(ifnorm=.true.)
+      dx%T = dperiod
+      call taylor_orders(sys, bf, dx, taylor_nsteps, eps0, sqrt(0.1_dp), taylor_tol, orders)
+      call check_taylor(this_test, orders, taylor_min_order)
+
+      ! back to the trajectory of X
+      call sys%response(bf, dvec, taylor_tol)
+      call report('nek_upo_system.residual', dvec%norm())
+
+      this_test = 'nek_upo_system%jacobian.axioms'
+      ok = verify_linop_axioms(sys%jacobian, bf,
+     &                      ntrials          = ntrials_lin,
+     &                      tolerance        = lin_tol,
+     &                      adj_tolerance    = adj_tol,
+     &                      test_zero_map    = test_zero_map,
+     &                      test_adjoint     = test_adjoint,
+     &                      verbose          = verb,
+     &                      stop_on_failure  = .false.,
+     &                      max_errors       = maxerr)
+      call check_linop(this_test, ok, maxerr, test_adjoint, lin_tol, adj_tol)
+
+      ! ---- the border: <J x, z> = <x, J^T z> with T components of order one. In
+      !      the random vectors of the axioms T is small: they miss a wrong border
+      if (test_adjoint) then
+         this_test = 'nek_upo_system%jacobian.border_adjoint'
+         call dvec%rand(ifnorm=.true.)
+         dvec%T = 1.0_dp; dx%T = 1.0_dp
+         call sys%jacobian%matvec(dx, y)
+         a = y%dot(dvec)
+         err = y%norm()*dvec%norm()
+         call sys%jacobian%rmatvec(dvec, y)
+         b = dx%dot(y)
+         err = abs(a - b)/err
+         call report(trim(this_test), err)
+         write(msg, '(A,ES9.2,A,ES9.2)') 'error ', err, ' > ', border_tol
+         call check(this_test, err <= border_tol, tol=border_tol, info=msg)
+      end if
+
+      ! ---- the same Jacobian with the Fourier base flow
+      this_test = 'nek_upo_system%jacobian.fourier_vs_snapshot'
+      sys_fou = nek_upo_system()
+      sys_fou%jacobian = nek_upo_jacobian()
+      sys_fou%jacobian%X = bf
+      call sys_fou%init(    cfl_limit        = cfl_limit,
+     &                      p2v_factor       = p2v_factor,
+     &                      newton_tol_factor= 0.1_dp,
+     &                      baseflow_mode    = BF_FOURIER,
+     &                      fourier_kmax     = fourier_kmax,
+     &                      fourier_tol      = fourier_tol)
+      call sys_fou%response(bf, dvec, taylor_tol)
+      call sys%jacobian%matvec(dx, y)
+      call sys_fou%jacobian%matvec(dx, y_fou)
+      call y_fou%sub(y)
+      err = y_fou%norm()/y%norm()
+      call report(trim(this_test), err)
+      write(msg, '(A,ES9.2,A,ES9.2)') 'error ', err, ' > ', fourier_jac_tol
+      call check(this_test, err <= fourier_jac_tol, tol=fourier_jac_tol, info=msg)
+
+      call bf%free(); call dvec%free(); call dx%free()
+      call y%free(); call y_fou%free()
+      deallocate(bf, dvec, dx, y, y_fou, sys, sys_fou)
+
+      call tests_completed()
+      end
+c-----------------------------------------------------------------------
+      subroutine userf (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+
+      ffx = 0.0d0
+      ffy = 0.0d0
+      ffz = 0.0d0
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine useric (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux=1.0d0
+         uy=0.0d0
+         uz=0.0d0
+         temp=0.0d0
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc (ix,iy,iz,iside,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      integer e
+
+      if (JP.eq.0) then         ! velocity
+         e  = gllel(ieg)
+         ux = 1.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp=0.0d0
+
+      else                      ! perturbation
+         ux = 0.0d0
+         uy = 0.0d0
+         uz = 0.0d0
+         temp = 0.0d0
+      endif
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      udiff = 0.0d0
+      utrans = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine userq (ix,iy,iz,ieg)
+      include 'SIZE'
+      include 'TOTAL'
+      include 'NEKUSE'
+      qvol = 0.0d0
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      include 'SIZE'
+      include 'TOTAL'
+      integer iel,ifc
+
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
+
+      return
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      return
+      end

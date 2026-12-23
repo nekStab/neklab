@@ -1,0 +1,230 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- restarts with temperature
+c
+c     exptA_temp_linop, nek_temp_jacobian: restart fields, two runs
+c     over tau against one run over 2 tau (check_restart), direct and adjoint.
+c     Case: heated cavity, model base flow of hcav_model_flow (no input file).
+c
+c     Needs velocity residualProj = no (.par), and tau of at least lorder steps.
+c     Not tested: the restarts of nek_upo_jacobian (its own code).
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_restart.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use LightKrylov
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+c     ---- Settings -----------------------------------------------------
+      logical  :: test_adjoint     = .true.     ! rmatvec too
+      real(dp) :: tau              = 0.1_dp     ! integration time of one half run (n dt)
+      real(dp) :: ptol             = 1.0e-08_dp ! pressure tolerance
+      real(dp) :: p2v_factor       = 0.01_dp    ! vtol = ptol*p2v_factor
+      real(dp) :: tol_expta        = 1.0e-12_dp ! exact (identical steps)
+      real(dp) :: tol_jac          = 1.0e-10_dp ! round-off of (P x - x) + x
+c     -------------------------------------------------------------------
+
+      type(nek_dvector),      allocatable :: bf, x
+      type(exptA_temp_linop), allocatable :: exptA, exptA2
+      type(nek_temp_system),  allocatable :: sys, sys2
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_restart_temp)')
+      call log_setting('test_adjoint', test_adjoint)
+      call log_setting('tau', tau)
+      call log_setting('ptol', ptol)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('tol_expta', tol_expta)
+      call log_setting('tol_jac', tol_jac)
+
+      allocate(bf, x)
+      call bf%init(); call x%init()
+
+      ! ---- base flow: the model flow, grad T for the adjoint
+      call hcav_model_flow()
+      call hcav_adjoint_setup()
+      call nek2vec(bf, vx, vy, vz, pr, t)
+
+      call x%rand(ifnorm=.true.)
+
+      ! ---- exptA over tau, and a copy over 2 tau at the same dt
+      exptA = exptA_temp_linop(tau = tau, baseflow = bf)
+      call exptA%init(      ptol             = ptol,
+     &                      p2v_factor       = p2v_factor,
+     &                      recompute_dt     = .false.)
+      exptA2 = exptA
+      exptA2%tau = 2.0_dp*tau
+      call exptA2%init(recompute_dt = .false.)
+      call check_restart('exptA_temp_linop', exptA, exptA2, x, tol_expta)
+      if (test_adjoint) then
+         call check_restart('exptA_temp_linop.adj', exptA, exptA2, x, tol_expta,
+     &                      adjoint=.true.)
+      end if
+
+      ! ---- Jacobian: the same, at the time step left by exptA. A copy of the
+      !      system, so that both use the same solver tolerances
+      sys = nek_temp_system()
+      sys%jacobian = nek_temp_jacobian()
+      sys%jacobian%X = bf
+      call sys%init(        endtime          = tau,
+     &                      recompute_dt     = .false.,
+     &                      p2v_factor       = p2v_factor)
+      call sys%sync_jacobian()
+      sys2 = sys
+      call sys2%init(endtime = 2.0_dp*tau, recompute_dt = .false.)
+      call sys2%sync_jacobian()
+      call check_restart('nek_temp_system%jacobian', sys%jacobian, sys2%jacobian, x, tol_jac)
+      if (test_adjoint) then
+         call check_restart('nek_temp_system%jacobian.adj', sys%jacobian, sys2%jacobian, x, tol_jac,
+     &                      adjoint=.true.)
+      end if
+
+      call bf%free(); call x%free()
+      deallocate(bf, x, exptA, exptA2, sys, sys2)
+
+      call tests_completed()
+      end
+c-----------------------------------------------------------------------
+c     Heated cavity: unit square, hot wall x = 0 (T = 1), cold wall x = 1
+c     (T = 0), insulated top and bottom, no slip. Free-fall units: buoyancy
+c     T e_y, viscosity sqrt(Pr/Ra) and conductivity 1/sqrt(Ra Pr) in the .par.
+c
+c     Linearised coupling between velocity and temperature:
+c                    velocity equation            temperature equation
+c        direct      +T' e_y       (userf)        -u'.grad T   (Nek)
+c        adjoint     -T+ grad T    (Nek, dTdx)    +v+          (userq)
+c     Nek's adjoint reads grad T from dTdx, dTdy, dTdz (ADJOINT), which nobody
+c     sets: call hcav_adjoint_setup once the base flow is in t.
+c-----------------------------------------------------------------------
+      subroutine hcav_model_flow()
+c     A model base flow in vx, vy, pr, t: smooth, divergence-free, satisfies
+c     the boundary conditions, all gradients non-zero. NOT a steady state:
+c     for the operator axioms and restarts, which hold for any base flow (the
+c     linearization test needs a steady state).
+c        psi = a sin(pi x)**2 sin(pi y)**2,  u = d psi/dy,  v = -d psi/dx
+c        T   = 1 - x + b sin(pi x) cos(pi y)
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      real a, b, p, x1, y1
+      parameter (a = 0.06, b = 0.2)
+      integer ix, iy, iz, e
+      p = 4.0*atan(1.0)
+      do e  = 1, nelv
+      do iz = 1, lz1
+      do iy = 1, ly1
+      do ix = 1, lx1
+         x1 = xm1(ix,iy,iz,e)
+         y1 = ym1(ix,iy,iz,e)
+         vx(ix,iy,iz,e)  =  a*p*sin(p*x1)**2*sin(2.0*p*y1)
+         vy(ix,iy,iz,e)  = -a*p*sin(2.0*p*x1)*sin(p*y1)**2
+         vz(ix,iy,iz,e)  = 0.0
+         t(ix,iy,iz,e,1) = 1.0 - x1 + b*sin(p*x1)*cos(p*y1)
+      end do
+      end do
+      end do
+      end do
+      call rzero(pr, lx2*ly2*lz2*nelv)
+      end
+c-----------------------------------------------------------------------
+      subroutine hcav_adjoint_setup()
+c     grad T of the base flow (in t) for Nek's adjoint
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      include 'ADJOINT'
+      call gradm1(dTdx, dTdy, dTdz, t)
+      end
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab, only: neklab_forcing
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, tp
+      include 'NEKUSE'          ! ffx, ffy, ffz, temp
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp .eq. 0) then
+         ffy = temp                       ! base flow
+      else if (.not. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         ffy = tp(ijke,1,jp)              ! direct: T' e_y
+      end if
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab, only: neklab_source
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, vyp
+      include 'NEKUSE'          ! qvol, avol
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      qvol = 0.0
+      avol = 0.0
+      if (jp .gt. 0 .and. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         qvol = vyp(ijke,jp)              ! adjoint: transpose of T' e_y
+      end if
+      call neklab_source(qvol, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     no slip; T = 1 at x = 0, T = 0 at x = 1. Perturbations: homogeneous.
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0 .and. x .lt. 0.5) temp = 1.0
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     not used: userchk sets the fields
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.true., log_timestamp=.true.)
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

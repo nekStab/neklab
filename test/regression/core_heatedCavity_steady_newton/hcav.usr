@@ -1,0 +1,250 @@
+c-----------------------------------------------------------------------
+c     REGRESSION -- differentially heated square cavity, Newton for the steady
+c     natural-convection flow (nek_temp_system: velocity + temperature)
+c
+c     full: from useric (conduction state u = 0, T = 1 - x; if_load_BF =
+c           .false., noise_level = 0), n_warmup evaluations of the map, Newton
+c     fast: from BF.fld + noise (the defaults below)
+c
+c     de Vahl Davis benchmark: unit square, hot wall x = 0 (T = 1), cold wall
+c     x = 1 (T = 0), insulated top and bottom, no slip. Free-fall units:
+c     buoyancy T e_y, viscosity sqrt(Pr/Ra), conductivity 1/sqrt(Ra Pr) in the
+c     .par (Ra = 1e5, Pr = 0.71). The map integrates over endTime of the .par.
+c
+c     Checked without a reference: Newton has converged, |F(X)| <= res_tol, and
+c     the Nusselt number is that of the benchmark within nu_tol.
+c     Nu = (1/Ly) int int (u T/kappa - dT/dx) dA: in a steady state with
+c     insulated top and bottom, the heat flux is the same at every x.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_test_helpers
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+
+      ! System for which we seek a fixed point
+      type(nek_temp_system), allocatable :: sys
+      ! State vectors
+      type(nek_dvector), allocatable :: bf, eps
+      ! Tolerance for the Newton solver
+      real(dp) :: tol, refnorm, res, nu
+      logical  :: was_fixed_point, have_ref
+      integer  :: i
+      character(len=128) :: msg
+
+c     ---- Settings -----------------------------------------------------
+      real(dp) :: newton_tol  = 1.0e-6_dp
+      integer  :: tol_mode    = 2
+      logical  :: if_load_BF  = .true.       ! full: .false.
+      real(dp) :: noise_level = 1.0e-3_dp    ! relative to |BF|; full: 0.0_dp
+      integer  :: n_warmup    = 0            ! full: evaluations of the map before Newton
+      logical  :: use_rst     = .false.      ! allocate storage for lagged data
+      real(dp) :: nu_ref      = 4.519_dp     ! de Vahl Davis (1983), Ra = 1e5
+      real(dp) :: nu_tol      = 1.0e-2_dp    ! |Nu - nu_ref|/nu_ref
+c     -------------------------------------------------------------------
+
+      if (istep.eq.0) then
+         call log_section('newton test settings (heated cavity)')
+         call log_setting('newton_tol', newton_tol)
+         call log_setting('tol_mode', tol_mode)
+         call log_setting('if_load_BF', if_load_BF)
+         call log_setting('noise_level', noise_level)
+         call log_setting('n_warmup', n_warmup)
+         call log_setting('nu_ref', nu_ref)
+         call log_setting('nu_tol', nu_tol)
+
+         allocate(bf, eps)
+         call eps%init() ! temporary vector
+         call bf%init(use_rst=use_rst)
+
+         if (if_load_BF) then
+            ! Load the starting point from file
+            call load_fld('BF.fld U P T')
+         end if
+
+         ! Set initial guess for the fixed point
+         call nek2vec(bf, vx, vy, vz, pr, t)
+
+         ! Add small noise to the initial guess
+         if (noise_level > 0.0_dp) then
+            call eps%rand(ifnorm=.true.)
+            call bf%axpby(noise_level*bf%norm(), eps, 1.0_dp)
+         end if
+
+         ! Define system, time step of the .par (the full test starts from rest)
+         sys = nek_temp_system()
+         sys%jacobian = nek_temp_jacobian()
+         sys%jacobian%X = bf
+         call sys%init(recompute_dt = .false.)
+
+         ! Warm start: X <- phi_T(X)
+         do i = 1, n_warmup
+            call sys%response(bf, eps, newton_tol)
+            res = eps%norm()
+            write(msg,'(A,I0,A,E16.7)') 'Response ',i,': rnorm =', res
+            call nek_log_message(msg, procedure='main')
+            call bf%add(eps)
+         end do
+         sys%jacobian%X = bf
+
+         ! Set Newton tolerance
+         tol = newton_tol
+
+         ! Compute fixed point
+         call newton_fixed_point_iteration(sys, bf, tol,
+     &                     tol_mode             = tol_mode,
+     &                     input_is_fixed_point = was_fixed_point)
+
+         ! checks
+         call check('newton_fp.started_off_fixed_point', .not. was_fixed_point)
+         call sys%response(bf, eps, newton_tol)
+         res = eps%norm()
+         call report('newton_residual', res)
+         write(msg, '(A,ES9.2,A,ES9.2)') '|F(X)| ', res, ' > ', tol
+         call check('newton_fp.converged', res <= tol, tol=tol, info=msg)
+
+         call report('bf_norm', bf%norm())
+         nu = nusselt(bf)
+         call report('nusselt', nu)
+         write(msg, '(A,F9.5,A,F9.5)') 'Nu = ', nu, ', benchmark ', nu_ref
+         call check('heated_cavity.nusselt_benchmark',
+     &              abs(nu - nu_ref) <= nu_tol*nu_ref, tol=nu_tol, info=msg)
+
+         ! Outpost the converged base flow
+         call outpost_nek(bf, "BF_")
+
+         ! Error against the reference base flow
+         inquire(file='ref_BF.fld', exist=have_ref)
+         if (have_ref) then
+            call load_fld('ref_BF.fld U P T')
+            call nek2vec(eps, vx, vy, vz, pr, t)
+            refnorm = eps%norm()
+            call bf%sub(eps)
+            call report('bf_error', bf%norm()/refnorm)
+         end if
+
+         call bf%free(); call eps%free()
+         deallocate(bf, eps)
+         call tests_completed()
+      end if
+
+      return
+
+      contains
+
+         real(dp) function nusselt(u) result(nu)
+         type(nek_dvector), intent(in) :: u
+         real(dp), allocatable :: q(:,:,:,:), dtx(:,:,:,:),
+     &                            dty(:,:,:,:), dtz(:,:,:,:)
+         real(dp) :: kappa, ly
+         real(dp), external :: glsc2, glmin, glmax
+         integer :: n
+         n = lx1*ly1*lz1*nelv
+         allocate(q(lx1,ly1,lz1,lelv), dtx(lx1,ly1,lz1,lelv),
+     &            dty(lx1,ly1,lz1,lelv), dtz(lx1,ly1,lz1,lelv))
+         call vec2nek(vx, vy, vz, pr, t, u)
+         call gradm1(dtx, dty, dtz, t)
+         kappa = cpfld(2,1)/cpfld(2,2)
+         q(:,:,:,1:nelv) = vx(:,:,:,1:nelv)*t(:,:,:,1:nelv,1)/kappa
+     &                   - dtx(:,:,:,1:nelv)
+         ly = glmax(ym1, n) - glmin(ym1, n)
+         nu = glsc2(q, bm1, n)/ly
+         deallocate(q, dtx, dty, dtz)
+         end function nusselt
+
+      end
+c-----------------------------------------------------------------------
+c     The user routines of the core_*_temp unit tests. The adjoint terms are
+c     not used here (Newton needs the direct Jacobian only).
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab, only: neklab_forcing
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, tp
+      include 'NEKUSE'          ! ffx, ffy, ffz, temp
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp .eq. 0) then
+         ffy = temp                       ! base flow
+      else if (.not. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         ffy = tp(ijke,1,jp)              ! direct: T' e_y
+      end if
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab, only: neklab_source
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, vyp
+      include 'NEKUSE'          ! qvol, avol
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      qvol = 0.0
+      avol = 0.0
+      if (jp .gt. 0 .and. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         qvol = vyp(ijke,jp)              ! adjoint: transpose of T' e_y
+      end if
+      call neklab_source(qvol, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     no slip; T = 1 at x = 0, T = 0 at x = 1. Perturbations: homogeneous.
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0 .and. x .lt. 0.5) temp = 1.0
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     conduction state
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0) temp = 1.0 - x
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

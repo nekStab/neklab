@@ -1,0 +1,39 @@
+#
+# Rayleigh-Benard convection, stability of the conduction state, free-fall units
+#    Ra = 5000, Pr = 1:  viscosity = sqrt(Pr/Ra), conductivity = 1/sqrt(Ra Pr)
+# endTime = tau of rayBen.usr, a multiple of dt.
+# The suite (suites/regression/rayben.py) sets the same values: change them there too.
+#
+[GENERAL]
+stopAt = endTime
+endTime = 1.0
+
+dt = 1.0e-2
+variableDt = no
+timeStepper = bdf3
+targetCFL = 0.5
+
+writeControl = runTime
+writeInterval = 100.
+writeDoublePrecision = yes
+
+dealiasing = yes
+
+[PRESSURE]
+preconditioner = semg_xxt
+residualTol = 1.0E-10
+residualProj = no
+writeToFieldFile = yes
+
+[VELOCITY]
+residualTol = 1.0E-12
+residualProj = no
+density = 1.0
+viscosity = 1.4142135623730951E-02
+
+[TEMPERATURE]
+residualTol = 1.0E-12
+residualProj = no
+writeToFieldFile = yes
+rhoCp = 1.0
+conductivity = 1.4142135623730951E-02

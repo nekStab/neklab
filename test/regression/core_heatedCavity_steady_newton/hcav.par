@@ -1,0 +1,40 @@
+#
+# Differentially heated square cavity (de Vahl Davis), free-fall units
+#    Ra = 1e5, Pr = 0.71:  viscosity = sqrt(Pr/Ra), conductivity = 1/sqrt(Ra Pr)
+# endTime: integration time of the Newton map, a multiple of dt.
+# The suite (suites/regression/heated_cavity.py) sets the same values: change
+# them there too.
+#
+[GENERAL]
+stopAt = endTime
+endTime = 1.0
+
+dt = 4.0e-3
+variableDt = no
+timeStepper = bdf3
+targetCFL = 0.5
+
+writeControl = runTime
+writeInterval = 100.
+writeDoublePrecision = yes
+
+dealiasing = yes
+
+[PRESSURE]
+preconditioner = semg_xxt
+residualTol = 1.0E-10
+residualProj = no
+writeToFieldFile = yes
+
+[VELOCITY]
+residualTol = 1.0E-12
+residualProj = no
+density = 1.0
+viscosity = 2.6645825188948455E-03
+
+[TEMPERATURE]
+residualTol = 1.0E-12
+residualProj = no
+writeToFieldFile = yes
+rhoCp = 1.0
+conductivity = 3.7529331252040079E-03
