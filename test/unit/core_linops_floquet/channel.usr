@@ -184,7 +184,7 @@ c     ---- what this run uses, in the log
       err = y%norm()/Md%norm()
       call report('floquet_linop.analytical_err', err)
       write(msg, '(2(A,ES9.2))') 'error ', err, ' > ', ana_err
-      call check('floquet_linop.analytical', err <= ana_err, tol=ana_err, info=msg)
+      call check('floquet_linop.analytical', err <= ana_err,tol=ana_err, info=msg)
 
       ! ---- restart fields: twice T = once 2 T
       call attach_analytical(floq4, 2)

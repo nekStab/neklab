@@ -52,7 +52,22 @@ class ChannelCase(UnitTest):
    """
    name = "channel"
    par = {
-      "GENERAL":  {"stopAt": "numSteps", "numSteps": 1, "variableDt": "no"},
+      "GENERAL":  {"stopAt": "endTime", "endTime": 1.0, "variableDt": "no"},
       "VELOCITY": {"viscosity": -500.0, "residualProj": "no"},
       "PRESSURE": {"residualProj": "no"},
+   }
+
+
+class RayBenCase(UnitTest):
+   """Rayleigh-Benard, modulated wall temperatures, analytical conduction state.
+
+   Ra and the modulation are settings of the .usr, which also sets dt. The
+   regression test core_rayBen_floquet runs the same flow.
+   """
+   name = "rayBen"
+   par = {
+      "GENERAL":     {"stopAt": "endTime", "endTime": 0.1, "variableDt": "no"},
+      "VELOCITY":    {"viscosity": 0.73, "residualProj": "no"},
+      "TEMPERATURE": {"conductivity": 1.0, "residualProj": "no"},
+      "PRESSURE":    {"residualProj": "no"},
    }

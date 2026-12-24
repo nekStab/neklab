@@ -1,0 +1,14 @@
+-2                     spatial dimension (< 0: generate box.re2)
+1                      number of fields (velocity)
+#=======================================================================
+#
+#   Plane channel, 4 x 10 elements, x periodic, walls at y = -1 and 1
+#   x is stretched to [0, 2 pi] in usrdat2
+#   Run: genbox < channel.box, then mv box.re2 channel.re2
+#
+#=======================================================================
+Box
+-4 10                                              nelx, nely (< 0: uniform)
+0.0 1.0 1.0
+-1.0 -0.92 -0.80 -0.62 -0.35 0.0 0.35 0.62 0.80 0.92 1.0
+P  ,P  ,W  ,W                                      velocity BCs: x0, x1, y0, y1

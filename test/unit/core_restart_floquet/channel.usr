@@ -1,0 +1,271 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- restart fields of floquet_linop
+c
+c     Case: pulsatile plane Poiseuille flow at a low Reynolds number (short
+c     period), analytical base flow (channel_bf).
+c
+c        floquet_linop.restart        two periods with restart fields = one run
+c        floquet_linop.adj.restart    over 2 T, direct and adjoint
+c
+c     The run over 2 T is the same operator with an orbit of period 2 T and
+c     twice the steps. The comparison is exact only with residualProj = no.
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_restart.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+c     Base flow
+c
+c     Units: half-width 1, centreline velocity of the mean flow 1;
+c     y in [-1,1], x periodic of length 2 pi (alpha = 1). nu = 1/Re is the
+c     viscosity of the .par; Wo and Q are set by channel_set.
+c
+c        U(y,t) = 1 - y**2 + (2/3) Q Re[ W(y) exp(i Om t) ]
+c        W = (cosh(s y)/cosh(s) - 1)/(tanh(s)/s - 1),  s = sqrt(i) Wo
+c        Om = Wo**2/Re,  flow rate 4/3 (1 + Q cos(Om t))
+c        body force f(t) = 2/Re + (2/3) Q Re[ -i Om/(tanh(s)/s - 1)
+c                                              exp(i Om t) ]
+c
+c     Pier & Schmid (JFM 815, 2017) use 2h and the mean velocity:
+c        Re_PS = 4/3 Re, alpha_PS = 2 alpha, omega_PS = 3 omega,
+c        their Q-tilde = Q, Wo is the same
+c-----------------------------------------------------------------------
+      module channel_flow
+c     data of the base flow, set by channel_set. No procedures here: the
+c     harness looks for the settings above the first "contains".
+      use LightKrylov, only: dp
+      implicit none
+      public
+      real(dp) :: ch_re, ch_wo, ch_q, ch_om
+      real(dp) :: ch_period
+      complex(dp) :: ch_fhat                     ! body force
+      real(dp), allocatable :: ch_u0(:)          ! U: steady part,
+      real(dp), allocatable :: ch_uc(:), ch_us(:) ! cos and sin parts
+      end module channel_flow
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_test_helpers
+      use channel_flow
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      procedure(nek_baseflow_at) :: channel_bf     ! base flow routine
+
+c     ---- Settings -----------------------------------------------------
+      real(dp) :: womersley    = 25.0_dp
+      real(dp) :: q_osc        = 0.5_dp
+      integer  :: nst_period   = 200        ! steps per period (constant dt)
+      real(dp) :: ptol         = 1.0e-10_dp ! pressure tolerance
+      real(dp) :: p2v_factor   = 0.01_dp    ! vtol = ptol*p2v_factor
+      real(dp) :: rst_tol      = 1.0e-9_dp  ! |two runs - one run|, relative
+c     -------------------------------------------------------------------
+
+      type(floquet_linop), allocatable :: floq_1, floq_2   ! over T and 2 T
+      type(nek_dvector), allocatable :: d
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_restart_floquet)')
+      call log_setting('womersley', womersley)
+      call log_setting('q_osc', q_osc)
+      call log_setting('nst_period', nst_period)
+      call log_setting('ptol', ptol)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('rst_tol', rst_tol)
+
+      allocate(floq_1, floq_2, d)
+      call d%init()
+
+      ! ---- perturbation: a wave with alpha = 1
+      call rzero(pr, lx2*ly2*lz2*nelv)
+      call channel_wave(1)
+      call nek2vec(d, vx, vy, vz, pr, t)
+      call d%scal(1.0_dp/d%norm())
+
+      ! ---- restart fields: twice T = once 2 T
+      call channel_set(1.0_dp/param(2), womersley, q_osc)
+      call attach_periods(floq_1, 1)
+      call attach_periods(floq_2, 2)
+      call check_restart('floquet_linop', floq_1, floq_2, d, rst_tol)
+      call check_restart('floquet_linop.adj', floq_1, floq_2, d, rst_tol, adjoint=.true.)
+
+      call d%free()
+      deallocate(floq_1, floq_2, d)
+      call tests_completed()
+      return
+
+      contains
+
+         subroutine attach_periods(op, nper)
+c        operator along the analytical orbit over nper periods
+         type(floquet_linop), intent(inout) :: op
+         integer, intent(in) :: nper
+         class(nek_trajectory), allocatable :: orbit
+         allocate(nek_analytical_trajectory :: orbit)
+         select type (orbit)
+         type is (nek_analytical_trajectory)
+            call orbit%init(channel_bf, nper*ch_period, nsteps=nper*nst_period)
+         end select
+         call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
+         end subroutine attach_periods
+
+      end subroutine userchk
+c-----------------------------------------------------------------------
+      subroutine channel_set(re, wo, q)
+c     parameters and profiles; call it once the mesh is set up
+      use LightKrylov, only: dp
+      use channel_flow
+      implicit none
+      real(dp), intent(in) :: re, wo, q
+      include 'SIZE'
+      include 'TOTAL'
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
+      complex(dp) :: s, den, w
+      real(dp) :: y1
+      integer :: i, n
+      ch_re = re; ch_wo = wo; ch_q = q
+      ch_om = wo**2/re
+      ch_period = 8.0_dp*atan(1.0_dp)/ch_om
+      s   = sqrt(im)*wo
+c     tanh and cosh written with decaying exponentials (large Wo)
+      den = (1.0_dp - exp(-2.0_dp*s))/(1.0_dp + exp(-2.0_dp*s))/s
+     &      - 1.0_dp
+      ch_fhat = -2.0_dp/3.0_dp*q*im*ch_om/den
+      n = lx1*ly1*lz1*nelv
+      if (allocated(ch_u0)) deallocate(ch_u0, ch_uc, ch_us)
+      allocate(ch_u0(n), ch_uc(n), ch_us(n))
+      do i = 1, n
+         y1 = ym1(i,1,1,1)
+         w  = (exp(s*(y1 - 1.0_dp)) + exp(-s*(y1 + 1.0_dp)))
+     &        /(1.0_dp + exp(-2.0_dp*s)) - 1.0_dp
+         w  = 2.0_dp/3.0_dp*q*w/den
+         ch_u0(i) = 1.0_dp - y1**2
+         ch_uc(i) = real(w, dp)
+         ch_us(i) = -aimag(w)
+      end do
+      end subroutine channel_set
+c-----------------------------------------------------------------------
+      function channel_force(tf) result(f)
+c     body force that drives the flow
+      use LightKrylov, only: dp
+      use channel_flow
+      implicit none
+      real(dp) :: f
+      real(dp), intent(in) :: tf
+      f = 2.0_dp/ch_re + real(ch_fhat, dp)*cos(ch_om*tf)
+     &                 - aimag(ch_fhat)*sin(ch_om*tf)
+      end function channel_force
+c-----------------------------------------------------------------------
+      subroutine channel_bf(tbf)
+c     base flow at time tbf -> vx, vy, vz (interface nek_baseflow_at)
+      use LightKrylov, only: dp
+      use channel_flow
+      implicit none
+      real(dp), intent(in) :: tbf
+      include 'SIZE'
+      include 'TOTAL'
+      real(dp) :: c, s
+      integer :: i, n
+      n = lx1*ly1*lz1*nelv
+      c = cos(ch_om*tbf); s = sin(ch_om*tbf)
+      do i = 1, n
+         vx(i,1,1,1) = ch_u0(i) + c*ch_uc(i) + s*ch_us(i)
+         vy(i,1,1,1) = 0.0_dp
+         vz(i,1,1,1) = 0.0_dp
+      end do
+      end subroutine channel_bf
+c-----------------------------------------------------------------------
+      subroutine channel_wave(m)
+c     divergence-free field of wavenumber m, zero at the walls, -> vx, vy:
+c     streamfunction (1 - y**2)**2 cos(m x)/m
+      use LightKrylov, only: dp
+      use channel_flow
+      implicit none
+      integer, intent(in) :: m
+      include 'SIZE'
+      include 'TOTAL'
+      real(dp) :: x1, y1, rm
+      integer :: i, n
+      n = lx1*ly1*lz1*nelv
+      rm = real(m, dp)
+      do i = 1, n
+         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
+         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)*cos(rm*x1)/rm
+         vy(i,1,1,1) = (1.0_dp - y1**2)**2*sin(rm*x1)
+         vz(i,1,1,1) = 0.0_dp
+      end do
+      end subroutine channel_wave
+c-----------------------------------------------------------------------
+      subroutine userf (ix,iy,iz,ieg)
+c     the driving acts on the base flow only
+      use LightKrylov, only: dp
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'TSTEP'           ! time
+      include 'NEKUSE'
+      integer ix,iy,iz,ieg
+      real(dp), external :: channel_force
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp.eq.0) ffx = channel_force(time)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc (ix,iy,iz,iside,ieg)
+c     not used: the walls are 'W  ', x is periodic
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,ieg
+      ux = 0.0
+      uy = 0.0
+      uz = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine useric (ix,iy,iz,ieg)
+c     not used: userchk sets the fields
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,ieg
+      ux = 0.0
+      uy = 0.0
+      uz = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp (ix,iy,iz,ieg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,ieg
+      udiff = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine userq (ix,iy,iz,ieg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,ieg
+      qvol = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
+c     the box is [0,1] x [-1,1]
+      call rescale_x(xm1, 0.0, 8.0*atan(1.0))
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

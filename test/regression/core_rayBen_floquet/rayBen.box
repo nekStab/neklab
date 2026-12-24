@@ -1,0 +1,15 @@
+-2                     spatial dimension (< 0: generate box.re2)
+2                      number of fields (velocity, temperature)
+#=======================================================================
+#
+#   Rayleigh-Benard, unit square, 6 x 6 elements, stress-free walls
+#   temperature: insulated (I) in x, Dirichlet (t) in y, values from userbc
+#   Run: genbox < rayBen.box, then mv box.re2 rayBen.re2
+#
+#=======================================================================
+Box
+-6 -6                                              nelx, nely (< 0: uniform)
+0.0 1.0 1.0
+0.0 1.0 1.0
+SYM,SYM,SYM,SYM                                    velocity BCs: x0, x1, y0, y1
+I  ,I  ,t  ,t                                      temperature BCs: x0, x1, y0, y1

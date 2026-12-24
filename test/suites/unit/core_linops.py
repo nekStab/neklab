@@ -3,14 +3,13 @@
    core_linops_expta/        cylinder        nek_dvector, nek_zvector, exptA_linop
    core_linops_expta_temp/   heated cavity   nek_dvector with temperature, exptA_temp_linop
    core_linops_floquet/      channel         floquet_linop: snapshots, Fourier and analytical orbit
+   core_linops_floquet_temp/ Rayleigh-Benard floquet_temp_linop: the same
    core_linops_resolvent/    cylinder        resolvent_linop (skipped: not available yet)
 
 Their restart fields are tested in core_restart.py. To add: LNS_linop.
-floquet_temp_linop shares the code of floquet_linop (floquet_common.f90); it is tested
-by suites/regression/rayben_floquet.py.
 """
 from lib.neklabUnit import linop
-from suites.unit.core_common import CavityCase, ChannelCase, CylinderCase
+from suites.unit.core_common import CavityCase, ChannelCase, CylinderCase, RayBenCase
 
 
 class Core_Linops_ExptA(CylinderCase):
@@ -43,6 +42,17 @@ class Core_Linops_Floquet(ChannelCase):
       "floquet_linop.linearisation",
       "floquet_linop.fourier",
       "floquet_linop.analytical",
+   ]
+
+
+class Core_Linops_Floquet_Temp(RayBenCase):
+   """floquet_temp_linop, trajectories with temperature. Modulated Rayleigh-Benard."""
+   folder = "core_linops_floquet_temp"
+   checks = [
+      *linop("floquet_temp_linop.axioms"),
+      "floquet_temp_linop.linearisation",
+      "floquet_temp_linop.fourier",
+      "floquet_temp_linop.analytical",
    ]
 
 

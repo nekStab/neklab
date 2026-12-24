@@ -4,8 +4,8 @@
 # The suite (suites/unit/core_floquet.py) sets the same values.
 #
 [GENERAL]
-stopAt = numSteps
-numSteps = 1
+stopAt = endTime
+numSteps = 1.0
 dt = 2.0e-2
 variableDt = no
 timeStepper = bdf3

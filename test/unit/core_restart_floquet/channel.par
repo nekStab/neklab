@@ -1,0 +1,31 @@
+#
+# Pulsatile plane Poiseuille flow, half-width and centreline velocity = 1
+#    Re = 500, for a short period (T = 5.03 at Wo = 25)
+# The suite (suites/unit/core_common.py, ChannelCase) sets the same values.
+#
+[GENERAL]
+# endTime must not be 0: Nek then skips the setup of the pressure solver.
+# Its value is not used, the period is set in the .usr.
+stopAt = endTime
+endTime = 1.0
+dt = 2.0e-2
+variableDt = no
+timeStepper = bdf3
+targetCFL = 0.4
+dealiasing = yes
+writeControl = timeStep
+writeInterval = 100000
+writeDoublePrecision = yes
+
+[PROBLEMTYPE]
+equation = incompNS
+
+[PRESSURE]
+residualTol = 1e-9
+residualProj = no
+
+[VELOCITY]
+residualTol = 1e-11
+residualProj = no
+density = 1.0
+viscosity = -500.0

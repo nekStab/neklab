@@ -1,0 +1,280 @@
+c-----------------------------------------------------------------------
+c     UNIT TEST -- restart fields of floquet_temp_linop
+c
+c     Case: Rayleigh-Benard with modulated wall temperatures, analytical
+c     conduction state (rayben_bf).
+c
+c        floquet_temp_linop.restart        two periods with restart fields = one run
+c        floquet_temp_linop.adj.restart    over 2 T, direct and adjoint
+c
+c     The run over 2 T is the same operator with an orbit of period 2 T and
+c     twice the steps. The comparison is exact only with residualProj = no.
+c
+c     Settings: the initialised variables at the top of userchk. The test
+c     harness (suites/unit/core_restart.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+      include 'neklab_test_helpers.f'
+c-----------------------------------------------------------------------
+c     Base flow: conduction between walls of modulated temperature
+c
+c     Units: height d, d**2/kappa, T1 - T2; unit square, stress-free walls,
+c     symmetry and insulated at the sides. Viscosity Pr and conductivity 1 in
+c     the .par, buoyancy Ra Pr T e_y (userf).
+c
+c        T = 1 - eps cos(om t) at y = 0,  eps cos(om t) at y = 1,  u = 0
+c        T(y,t) = 1 - y + eps Re[ w(y) exp(i om t) ],  w'' = i om w
+c-----------------------------------------------------------------------
+      module rayben_flow
+c     data of the base flow, set by rayben_set. No procedures here: the
+c     harness looks for the settings above the first "contains".
+      use LightKrylov, only: dp
+      implicit none
+      public
+      real(dp) :: rb_buoy, rb_eps, rb_om         ! Ra Pr, amplitude, frequency
+      real(dp), allocatable :: rb_tcos(:), rb_tsin(:) ! T: cos and sin parts
+      end module rayben_flow
+c-----------------------------------------------------------------------
+      subroutine userchk
+      use neklab
+      use neklab_test_helpers
+      use rayben_flow
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      procedure(nek_baseflow_at) :: rayben_bf     ! base flow routine
+
+c     ---- Settings -----------------------------------------------------
+      real(dp) :: ra_num       = 400.0_dp   ! Rayleigh number
+      real(dp) :: eps_mod      = 10.0_dp    ! amplitude of the wall temperatures
+      real(dp) :: omega_mod    = 20.0_dp    ! frequency
+      integer  :: nst_period   = 200        ! steps per period (constant dt)
+      real(dp) :: ptol         = 1.0e-10_dp ! pressure tolerance
+      real(dp) :: p2v_factor   = 0.01_dp    ! vtol = ptol*p2v_factor
+      real(dp) :: rst_tol      = 1.0e-9_dp  ! |two runs - one run|, relative
+c     -------------------------------------------------------------------
+
+      type(floquet_temp_linop), allocatable :: floq_1, floq_2   ! over T and 2 T
+      type(nek_dvector), allocatable :: d
+      real(dp) :: period
+
+c     ---- what this run uses, in the log
+      call log_section('unit test settings (core_restart_floquet_temp)')
+      call log_setting('ra_num', ra_num)
+      call log_setting('eps_mod', eps_mod)
+      call log_setting('omega_mod', omega_mod)
+      call log_setting('nst_period', nst_period)
+      call log_setting('ptol', ptol)
+      call log_setting('p2v_factor', p2v_factor)
+      call log_setting('rst_tol', rst_tol)
+
+      allocate(floq_1, floq_2, d)
+      call d%init()
+
+      ! ---- perturbation: one roll
+      call rzero(pr, lx2*ly2*lz2*nelv)
+      call rayben_wave(1)
+      call nek2vec(d, vx, vy, vz, pr, t)
+      call d%scal(1.0_dp/d%norm())
+
+      ! ---- restart fields: twice T = once 2 T
+      call rayben_set(ra_num, eps_mod, omega_mod)
+      period = 8.0_dp*atan(1.0_dp)/omega_mod
+      call attach_periods(floq_1, 1)
+      call attach_periods(floq_2, 2)
+      call check_restart('floquet_temp_linop', floq_1, floq_2, d, rst_tol)
+      call check_restart('floquet_temp_linop.adj', floq_1, floq_2, d, rst_tol, adjoint=.true.)
+
+      call d%free()
+      deallocate(floq_1, floq_2, d)
+      call tests_completed()
+      return
+
+      contains
+
+         subroutine attach_periods(op, nper)
+c        operator along the analytical orbit over nper periods
+         type(floquet_temp_linop), intent(inout) :: op
+         integer, intent(in) :: nper
+         class(nek_trajectory), allocatable :: orbit
+         allocate(nek_analytical_trajectory :: orbit)
+         select type (orbit)
+         type is (nek_analytical_trajectory)
+            call orbit%init(rayben_bf, nper*period, nsteps=nper*nst_period,
+     &                      scalars=[1])
+         end select
+         call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
+         end subroutine attach_periods
+
+      end subroutine userchk
+c-----------------------------------------------------------------------
+      subroutine rayben_set(ra, eps, omega)
+c     parameters and temperature profiles; Pr = viscosity of the .par
+      use LightKrylov, only: dp
+      use rayben_flow
+      implicit none
+      real(dp), intent(in) :: ra, eps, omega
+      include 'SIZE'
+      include 'TOTAL'
+      complex(dp) :: b, w
+      real(dp) :: y1
+      integer :: i, n
+      rb_buoy = ra*param(2)
+      rb_eps = eps; rb_om = omega
+      b = sqrt((0.0_dp, 1.0_dp)*omega)
+      n = lx1*ly1*lz1*nelt
+      if (allocated(rb_tcos)) deallocate(rb_tcos, rb_tsin)
+      allocate(rb_tcos(n), rb_tsin(n))
+      do i = 1, n
+         y1 = ym1(i,1,1,1)
+c        w'' = i omega w, w(0) = -1, w(1) = 1
+         w  = (exp(-b*(1.0_dp - y1)) - exp(-b*y1))/(1.0_dp - exp(-b))
+         rb_tcos(i) = eps*real(w, dp)
+         rb_tsin(i) = -eps*aimag(w)
+      end do
+      end subroutine rayben_set
+c-----------------------------------------------------------------------
+      subroutine rayben_bf(tbf)
+c     conduction state at time tbf -> vx, vy, vz, t (nek_baseflow_at)
+      use LightKrylov, only: dp
+      use rayben_flow
+      implicit none
+      real(dp), intent(in) :: tbf
+      include 'SIZE'
+      include 'TOTAL'
+      real(dp) :: c, s
+      integer :: i, n
+      n = lx1*ly1*lz1*nelt
+      c = cos(rb_om*tbf); s = sin(rb_om*tbf)
+      call rzero(vx, lx1*ly1*lz1*nelv)
+      call rzero(vy, lx1*ly1*lz1*nelv)
+      call rzero(vz, lx1*ly1*lz1*nelv)
+      do i = 1, n
+         t(i,1,1,1,1) = 1.0_dp - ym1(i,1,1,1) + c*rb_tcos(i) + s*rb_tsin(i)
+      end do
+      end subroutine rayben_bf
+c-----------------------------------------------------------------------
+      subroutine rayben_wave(m)
+c     roll of m cells -> vx, vy, t: divergence-free, satisfies the boundary
+c     conditions of the perturbations (stress-free, T = 0 at y = 0, 1)
+      use LightKrylov, only: dp
+      implicit none
+      integer, intent(in) :: m
+      include 'SIZE'
+      include 'TOTAL'
+      real(dp) :: x1, y1, k, pi1
+      integer :: i, n
+      pi1 = 4.0_dp*atan(1.0_dp)
+      k = m*pi1
+      n = lx1*ly1*lz1*nelv
+      do i = 1, n
+         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
+         vx(i,1,1,1) = -pi1/k*sin(k*x1)*cos(pi1*y1)
+         vy(i,1,1,1) = cos(k*x1)*sin(pi1*y1)
+         vz(i,1,1,1) = 0.0_dp
+         t(i,1,1,1,1) = cos(k*x1)*sin(pi1*y1)
+      end do
+      end subroutine rayben_wave
+c-----------------------------------------------------------------------
+c     Linearised coupling between velocity and temperature, B = Ra Pr:
+c                    velocity equation            temperature equation
+c        direct      +B T' e_y     (userf)        -u'.grad T   (Nek)
+c        adjoint     -T+ grad T    (Nek, dTdx)    +B v+        (userq)
+c     dTdx, dTdy, dTdz follow the base flow in floquet_temp_linop.
+c-----------------------------------------------------------------------
+      subroutine userf(ix,iy,iz,eg)
+      use neklab, only: neklab_forcing
+      use rayben_flow, only: rb_buoy
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, tp
+      include 'NEKUSE'          ! ffx, ffy, ffz, temp
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      ffx = 0.0
+      ffy = 0.0
+      ffz = 0.0
+      if (jp .eq. 0) then
+         ffy = rb_buoy*temp               ! base flow
+      else if (.not. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         ffy = rb_buoy*tp(ijke,1,jp)      ! direct: B T' e_y
+      end if
+      call neklab_forcing(ffx, ffy, ffz, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userq(ix,iy,iz,eg)
+      use neklab, only: neklab_source
+      use rayben_flow, only: rb_buoy
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp, vyp
+      include 'NEKUSE'          ! qvol, avol
+      include 'PARALLEL'        ! gllel
+      include 'ADJOINT'         ! ifadj
+      integer ix,iy,iz,eg,ijke
+      qvol = 0.0
+      avol = 0.0
+      if (jp .gt. 0 .and. ifadj) then
+         ijke = ix + lx1*(iy-1 + ly1*(iz-1 + lz1*(gllel(eg)-1)))
+         qvol = rb_buoy*vyp(ijke,jp)      ! adjoint: transpose of B T' e_y
+      end if
+      call neklab_source(qvol, ix, iy, iz, eg, jp)
+      end
+c-----------------------------------------------------------------------
+      subroutine userbc(ix,iy,iz,iside,eg)
+c     wall temperatures at the time of the step. Perturbations: zero.
+      use rayben_flow, only: rb_eps, rb_om
+      implicit none
+      include 'SIZE'
+      include 'SOLN'            ! jp
+      include 'TSTEP'           ! time
+      include 'NEKUSE'
+      integer ix,iy,iz,iside,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      if (jp .eq. 0) then
+         if (y .lt. 0.5) then
+            temp = 1.0 - rb_eps*cos(rb_om*time)
+         else
+            temp = rb_eps*cos(rb_om*time)
+         end if
+      end if
+      end
+c-----------------------------------------------------------------------
+      subroutine useric(ix,iy,iz,eg)
+c     not used: userchk sets the fields
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      ux   = 0.0
+      uy   = 0.0
+      uz   = 0.0
+      temp = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine uservp(ix,iy,iz,eg)
+      implicit none
+      include 'SIZE'
+      include 'NEKUSE'
+      integer ix,iy,iz,eg
+      udiff  = 0.0
+      utrans = 0.0
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat2
+      use neklab
+      implicit none
+      include 'SIZE'
+      include 'TOTAL'
+      call logger_setup(nio=0, log_level=lk_information_level, log_stdout=.false., log_timestamp=.true.)
+      end
+c-----------------------------------------------------------------------
+      subroutine usrdat3
+      end

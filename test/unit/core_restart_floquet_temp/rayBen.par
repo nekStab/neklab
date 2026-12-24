@@ -1,0 +1,35 @@
+#
+# Rayleigh-Benard with modulated wall temperatures, diffusive units
+#    viscosity = Pr = 0.73, conductivity = 1; period 2 pi/20 = 0.314159
+# RayBenCase (suites/unit/core_common.py) sets the same values.
+#
+[GENERAL]
+# endTime must not be 0: Nek then skips the setup of the pressure solver.
+# Its value is not used, the period is set in the .usr.
+stopAt = endTime
+endTime = 0.1
+dt = 5.0e-4
+variableDt = no
+timeStepper = bdf3
+writeControl = timeStep
+writeInterval = 100000
+writeDoublePrecision = yes
+
+[PROBLEMTYPE]
+equation = incompNS
+
+[PRESSURE]
+residualTol = 1e-8
+residualProj = no
+
+[VELOCITY]
+residualTol = 1e-10
+residualProj = no
+density = 1.0
+viscosity = 0.73
+
+[TEMPERATURE]
+residualTol = 1e-10
+residualProj = no
+rhoCp = 1.0
+conductivity = 1.0
