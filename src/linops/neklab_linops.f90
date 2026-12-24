@@ -12,6 +12,7 @@
          use neklab_nek_setup, only: setup_nonlinear_solver, setup_linear_solver, nek_status
          use neklab_nek_setup, only: nek_log_debug, nek_log_message, nek_log_information, nek_stop_error
          use neklab_nek_forcing, only: set_neklab_forcing
+         use neklab_trajectory
          implicit none
          include "SIZE"
          include "TOTAL"
@@ -40,6 +41,17 @@
             logical       :: recompute_dt      = .true.
             logical       :: is_set            = .false.
          end type nek_linop_settings
+
+         type, extends(nek_linop_settings), public :: nek_floquet_settings
+      !! Settings of the Floquet operators, set by init / attach
+            logical       :: variable_dt          = .true.
+            integer       :: baseflow_mode        = BF_SNAPSHOT
+            integer       :: fourier_kmax         = 0
+            real(kind=dp) :: fourier_tol          = 0.0_dp
+            real(kind=dp) :: bf_mem_budget_mb     = 0.0_dp
+            real(kind=dp) :: bf_disk_max_gb       = 0.0_dp
+            logical       :: bf_ignore_disk_limit = .false.
+         end type nek_floquet_settings
       
       !------------------------------------------
       !-----     EXPONENTIAL PROPAGATOR     -----
@@ -121,6 +133,204 @@
             end subroutine
          end interface
       
+      !--------------------------------------
+      !-----     FLOQUET OPERATOR     -----
+      !--------------------------------------
+
+      ! --> Type.
+         type, extends(abstract_exptA_linop_rdp), public :: floquet_linop
+            class(nek_trajectory), allocatable :: orbit
+      !! Base flow over one period (set by init / attach). Read-only for callers.
+            real(kind=dp) :: closure = -1.0_dp
+      !! |X(T) - X(0)| / |X(0)| of the recorded orbit (-1: not recorded here).
+            real(kind=dp) :: fluctuation = -1.0_dp
+      !! Relative change of the base flow over the period.
+            type(nek_floquet_settings), private :: opts
+         contains
+            private
+            procedure, pass(self), public :: init => init_floquet
+            procedure, pass(self), public :: attach => attach_floquet
+            procedure, pass(self), public :: matvec => floquet_matvec
+            procedure, pass(self), public :: rmatvec => floquet_rmatvec
+         end type floquet_linop
+
+      ! --> Type-bound procedures: floquet_operator.f90
+         interface
+            module subroutine init_floquet(self, bf, period, cfl_limit, ptol, p2v_factor, variable_dt, recompute_dt,
+     &                                       baseflow_mode, fourier_kmax, fourier_tol, bf_mem_budget_mb,
+     &                                       bf_disk_max_gb, bf_ignore_disk_limit, silent)
+               class(floquet_linop), intent(inout) :: self
+               type(nek_dvector), intent(in) :: bf
+      !! Base flow at t = 0: a point on the orbit.
+               real(kind=dp), intent(in) :: period
+      !! Period of the orbit.
+               real(kind=dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the recording [param(26)]
+               real(kind=dp), optional, intent(in) :: ptol
+               real(kind=dp), optional, intent(in) :: p2v_factor
+      !! Tolerances of the recording and of the linear runs, as exptA.
+               logical, optional, intent(in) :: variable_dt
+      !! dt follows the CFL over the period [.true.]. Without base velocity: constant dt.
+               logical, optional, intent(in) :: recompute_dt
+      !! Constant dt: from the CFL of bf (.true.) or the current dt, .par (.false.) [.true.]
+               integer, optional, intent(in) :: baseflow_mode
+      !! BF_SNAPSHOT [default] or BF_FOURIER
+               integer, optional, intent(in) :: fourier_kmax
+               real(kind=dp), optional, intent(in) :: fourier_tol
+               real(kind=dp), optional, intent(in) :: bf_mem_budget_mb
+               real(kind=dp), optional, intent(in) :: bf_disk_max_gb
+               logical, optional, intent(in) :: bf_ignore_disk_limit
+               logical, optional, intent(in) :: silent
+            end subroutine
+
+            module subroutine attach_floquet(self, orbit, cfl_limit, ptol, p2v_factor, silent)
+               class(floquet_linop), intent(inout) :: self
+               class(nek_trajectory), allocatable, intent(inout) :: orbit
+      !! Ready trajectory, moved into the operator (deallocated on return).
+               real(kind=dp), optional, intent(in) :: cfl_limit
+               real(kind=dp), optional, intent(in) :: ptol
+               real(kind=dp), optional, intent(in) :: p2v_factor
+               logical, optional, intent(in) :: silent
+            end subroutine
+
+            module subroutine floquet_matvec(self, vec_in, vec_out)
+               class(floquet_linop), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+
+            module subroutine floquet_rmatvec(self, vec_in, vec_out)
+               class(floquet_linop), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+         end interface
+
+      !------------------------------------------------------
+      !-----     FLOQUET OPERATOR with TEMP field     -----
+      !------------------------------------------------------
+
+      ! --> Type.
+         type, extends(abstract_exptA_linop_rdp), public :: floquet_temp_linop
+            class(nek_trajectory), allocatable :: orbit
+      !! Base flow over one period (set by init / attach). Read-only for callers.
+            real(kind=dp) :: closure = -1.0_dp
+      !! |X(T) - X(0)| / |X(0)| of the recorded orbit (-1: not recorded here).
+            real(kind=dp) :: fluctuation = -1.0_dp
+      !! Relative change of the base flow over the period.
+            type(nek_floquet_settings), private :: opts
+         contains
+            private
+            procedure, pass(self), public :: init => init_floquet_temp
+            procedure, pass(self), public :: attach => attach_floquet_temp
+            procedure, pass(self), public :: matvec => floquet_temp_matvec
+            procedure, pass(self), public :: rmatvec => floquet_temp_rmatvec
+         end type floquet_temp_linop
+
+      ! --> Type-bound procedures: floquet_operator_temp.f90
+         interface
+            module subroutine init_floquet_temp(self, bf, period, cfl_limit, ptol, p2v_factor, variable_dt, recompute_dt,
+     &                                       baseflow_mode, fourier_kmax, fourier_tol, bf_mem_budget_mb,
+     &                                       bf_disk_max_gb, bf_ignore_disk_limit, silent)
+               class(floquet_temp_linop), intent(inout) :: self
+               type(nek_dvector), intent(in) :: bf
+      !! Base flow at t = 0: a point on the orbit.
+               real(kind=dp), intent(in) :: period
+      !! Period of the orbit.
+               real(kind=dp), optional, intent(in) :: cfl_limit
+      !! CFL target of the recording [param(26)]
+               real(kind=dp), optional, intent(in) :: ptol
+               real(kind=dp), optional, intent(in) :: p2v_factor
+      !! Tolerances of the recording and of the linear runs, as exptA.
+               logical, optional, intent(in) :: variable_dt
+      !! dt follows the CFL over the period [.true.]. Without base velocity: constant dt.
+               logical, optional, intent(in) :: recompute_dt
+      !! Constant dt: from the CFL of bf (.true.) or the current dt, .par (.false.) [.true.]
+               integer, optional, intent(in) :: baseflow_mode
+      !! BF_SNAPSHOT [default] or BF_FOURIER
+               integer, optional, intent(in) :: fourier_kmax
+               real(kind=dp), optional, intent(in) :: fourier_tol
+               real(kind=dp), optional, intent(in) :: bf_mem_budget_mb
+               real(kind=dp), optional, intent(in) :: bf_disk_max_gb
+               logical, optional, intent(in) :: bf_ignore_disk_limit
+               logical, optional, intent(in) :: silent
+            end subroutine
+
+            module subroutine attach_floquet_temp(self, orbit, cfl_limit, ptol, p2v_factor, silent)
+               class(floquet_temp_linop), intent(inout) :: self
+               class(nek_trajectory), allocatable, intent(inout) :: orbit
+      !! Ready trajectory, moved into the operator (deallocated on return).
+               real(kind=dp), optional, intent(in) :: cfl_limit
+               real(kind=dp), optional, intent(in) :: ptol
+               real(kind=dp), optional, intent(in) :: p2v_factor
+               logical, optional, intent(in) :: silent
+            end subroutine
+
+            module subroutine floquet_temp_matvec(self, vec_in, vec_out)
+               class(floquet_temp_linop), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+
+            module subroutine floquet_temp_rmatvec(self, vec_in, vec_out)
+               class(floquet_temp_linop), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+            end subroutine
+         end interface
+
+      ! --> Shared by the two Floquet operators: floquet_common.f90
+         interface
+            module subroutine floquet_settings(opts, caller, cfl_limit, ptol, p2v_factor)
+               type(nek_floquet_settings), intent(inout) :: opts
+               character(len=*), intent(in) :: caller
+               real(kind=dp), optional, intent(in) :: cfl_limit
+               real(kind=dp), optional, intent(in) :: ptol
+               real(kind=dp), optional, intent(in) :: p2v_factor
+            end subroutine
+
+            module subroutine floquet_record(opts, orbit, closure, bf, period, if_temp, caller,
+     &                                       variable_dt, recompute_dt, baseflow_mode, fourier_kmax,
+     &                                       fourier_tol, bf_mem_budget_mb, bf_disk_max_gb, bf_ignore_disk_limit)
+               type(nek_floquet_settings), intent(inout) :: opts
+               class(nek_trajectory), allocatable, intent(inout) :: orbit
+               real(kind=dp), intent(out) :: closure
+               type(nek_dvector), intent(in) :: bf
+               real(kind=dp), intent(in) :: period
+               logical, intent(in) :: if_temp
+               character(len=*), intent(in) :: caller
+               logical, optional, intent(in) :: variable_dt
+               logical, optional, intent(in) :: recompute_dt
+               integer, optional, intent(in) :: baseflow_mode
+               integer, optional, intent(in) :: fourier_kmax
+               real(kind=dp), optional, intent(in) :: fourier_tol
+               real(kind=dp), optional, intent(in) :: bf_mem_budget_mb
+               real(kind=dp), optional, intent(in) :: bf_disk_max_gb
+               logical, optional, intent(in) :: bf_ignore_disk_limit
+            end subroutine
+
+            module subroutine floquet_ready(opts, orbit, tau, fluctuation, if_temp, caller, silent)
+               type(nek_floquet_settings), intent(inout) :: opts
+               class(nek_trajectory), allocatable, intent(inout) :: orbit
+               real(kind=dp), intent(out) :: tau
+               real(kind=dp), intent(out) :: fluctuation
+               logical, intent(in) :: if_temp
+               character(len=*), intent(in) :: caller
+               logical, optional, intent(in) :: silent
+            end subroutine
+
+            module subroutine floquet_map(opts, orbit, tau, vec_in, vec_out, trans, if_temp, caller)
+               type(nek_floquet_settings), intent(in) :: opts
+               class(nek_trajectory), allocatable, intent(inout) :: orbit
+               real(kind=dp), intent(in) :: tau
+               class(abstract_vector_rdp), intent(in) :: vec_in
+               class(abstract_vector_rdp), intent(inout) :: vec_out
+               logical, intent(in) :: trans
+               logical, intent(in) :: if_temp
+               character(len=*), intent(in) :: caller
+            end subroutine
+         end interface
+
       !--------------------------------------
       !-----     RESOLVENT OPERATOR     -----
       !--------------------------------------

@@ -9,6 +9,8 @@
       !!
       !!    nek_snapshot_trajectory   every state, in memory and spilled to disk
       !!    nek_fourier_trajectory    a truncated Fourier series of the states
+      !!    nek_analytical_trajectory a routine that returns the state at time t
+      !!                              (nothing is recorded: init replaces it)
       !!
       !! The three types of this module:
       !!
@@ -71,6 +73,7 @@
       !!    base_trajectory      time grid, field set, abstract trajectory
       !!    snapshot_trajectory  nek_snapshot_trajectory
       !!    fourier_trajectory   nek_fourier_trajectory
+      !!    analytical_trajectory nek_analytical_trajectory
       !!
       !! A storage strategy outside core (e.g. the 2Dh orbit files) extends
       !! nek_trajectory in a module of its own: a submodule cannot declare a
@@ -216,6 +219,7 @@
             procedure, pass(self), public :: record_fields => traj_record_fields
             procedure, pass(self), public :: record_dt => traj_record_dt
             procedure, pass(self), public :: finish => traj_finish
+            procedure, pass(self), public :: record_period => traj_record_period
       ! replay
             procedure, pass(self), public :: replay_start => traj_replay_start
             procedure, pass(self), public :: set_state => traj_set_state
@@ -229,6 +233,7 @@
             procedure, pass(self), public :: check_landing => traj_check_landing
             procedure, pass(self), public :: clear => traj_clear
             procedure, pass(self), public :: summary => traj_summary
+            procedure, pass(self), public :: fluctuation => traj_fluctuation
       ! hook, no-op by default: an extension may prefetch storage
             procedure, pass(self), public :: replay_hook => traj_replay_hook
       ! storage, provided by the extensions
@@ -376,6 +381,37 @@
       ! Additional helpers
             procedure, pass(self), public :: reconstruct => fourier_reconstruct
          end type nek_fourier_trajectory
+
+      !--------------------------------------------------------------------
+      !-----     ANALYTICAL BASE FLOW                                 -----
+      !--------------------------------------------------------------------
+
+         type, extends(nek_trajectory), public :: nek_analytical_trajectory
+      !! Base flow given by a routine instead of a recording: nothing is
+      !! integrated or stored. Constant time step, set by init.
+            procedure(nek_baseflow_at), pointer, nopass :: baseflow => null()
+      !! Puts the base flow at a given time into vx, vy [, vz] [, t].
+         contains
+      ! Mandatory TBP
+            procedure, pass(self), public :: init => analytical_init
+            procedure, pass(self), public :: rec_init => analytical_rec_init
+            procedure, pass(self), public :: rec_sample => analytical_rec_sample
+            procedure, pass(self), public :: rec_close => analytical_rec_close
+            procedure, pass(self), public :: state_at => analytical_state_at
+            procedure, pass(self), public :: release => analytical_release
+            procedure, pass(self), public :: outpost => analytical_outpost
+         end type nek_analytical_trajectory
+
+         abstract interface
+            subroutine nek_baseflow_at(tbf)
+      !! Set vx, vy [, vz] [, t(:,:,:,:,1)] to the base flow at time tbf, on
+      !! the whole mesh, boundaries included. Must be periodic in tbf and solve
+      !! the equations of the case: neither is checked.
+               import :: dp
+               real(dp), intent(in) :: tbf
+            end subroutine nek_baseflow_at
+         end interface
+         public :: nek_baseflow_at
 
          public :: interval_weights, series_coefficients
 
@@ -556,6 +592,65 @@
             module subroutine traj_summary(self)
                class(nek_trajectory), intent(in) :: self
             end subroutine traj_summary
+
+            module subroutine traj_record_period(self, x0, period, variable_dt, n_land, land_factor)
+               class(nek_trajectory), intent(inout) :: self
+               class(abstract_vector_rdp), intent(in) :: x0
+               real(dp), intent(in) :: period
+               logical, intent(in) :: variable_dt
+               integer, optional, intent(in) :: n_land
+               real(dp), optional, intent(in) :: land_factor
+            end subroutine traj_record_period
+
+            real(dp) module function traj_fluctuation(self, nsamples) result(fluct)
+               class(nek_trajectory), intent(inout) :: self
+               integer, optional, intent(in) :: nsamples
+            end function traj_fluctuation
+         end interface
+
+      ! --> analytical_trajectory.f90
+         interface
+            module subroutine analytical_init(self, baseflow, period, nsteps, dt_bf, cfl_limit, scalars)
+               class(nek_analytical_trajectory), intent(inout) :: self
+               procedure(nek_baseflow_at) :: baseflow
+               real(dp), intent(in) :: period
+               integer, optional, intent(in) :: nsteps
+               real(dp), optional, intent(in) :: dt_bf
+               real(dp), optional, intent(in) :: cfl_limit
+               integer, dimension(:), optional, intent(in) :: scalars
+            end subroutine analytical_init
+
+            module subroutine analytical_rec_init(self, nsteps_est)
+               class(nek_analytical_trajectory), intent(inout) :: self
+               integer, intent(in) :: nsteps_est
+            end subroutine analytical_rec_init
+
+            module subroutine analytical_rec_sample(self, k, tk, state)
+               class(nek_analytical_trajectory), intent(inout) :: self
+               integer, intent(in) :: k
+               real(dp), intent(in) :: tk
+               real(dp), dimension(:), intent(in) :: state
+            end subroutine analytical_rec_sample
+
+            module subroutine analytical_rec_close(self)
+               class(nek_analytical_trajectory), intent(inout) :: self
+            end subroutine analytical_rec_close
+
+            module subroutine analytical_state_at(self, k, tk, state)
+               class(nek_analytical_trajectory), intent(inout) :: self
+               integer, intent(in) :: k
+               real(dp), intent(in) :: tk
+               real(dp), dimension(:), intent(out) :: state
+            end subroutine analytical_state_at
+
+            module subroutine analytical_release(self)
+               class(nek_analytical_trajectory), intent(inout) :: self
+            end subroutine analytical_release
+
+            module subroutine analytical_outpost(self, prefix)
+               class(nek_analytical_trajectory), intent(inout) :: self
+               character(len=*), intent(in) :: prefix
+            end subroutine analytical_outpost
          end interface
 
       ! --> snapshot_trajectory.f90

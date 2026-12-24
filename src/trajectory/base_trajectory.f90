@@ -670,4 +670,105 @@
             end if
          end subroutine traj_summary
 
+      !====================================================================
+      !     TRAJECTORY: RECORD ONE PERIOD
+      !====================================================================
+
+         module subroutine traj_record_period(self, x0, period, variable_dt, n_land, land_factor)
+      !! Integrate the nonlinear equations over one period and record it.
+      !!
+      !! Call it after setup_nonlinear_solver(endtime=period, ...), with the
+      !! state x0 in vx, vy, vz, pr, t. On return they hold the state at T.
+      !! Time starts at 0: a forcing or boundary condition that depends on time
+      !! has its phase origin at x0.
+      !!
+      !! variable_dt = .false.  nsteps steps of the dt of the setup, which must
+      !!                        divide the period.
+      !! variable_dt = .true.   dt follows the CFL; the last n_land steps are
+      !!                        equal and land on T. Until then param(12) is not
+      !!                        touched: a negative value fixes dt (iffxdt).
+            class(nek_trajectory), intent(inout) :: self
+            class(abstract_vector_rdp), intent(in) :: x0
+            real(dp), intent(in) :: period
+            logical, intent(in) :: variable_dt
+            integer, optional, intent(in) :: n_land
+            real(dp), optional, intent(in) :: land_factor
+      ! internal
+            character(len=*), parameter :: this_procedure = 'traj_record_period'
+            integer :: nland, iland
+            real(dp) :: fland, dtland
+            logical :: landing
+
+            time = 0.0_dp
+            if (.not. variable_dt) then
+               call self%begin(period, nsteps_estimate=nsteps)
+               do istep = 1, nsteps
+                  call self%record_fields()
+                  call nek_advance()
+                  call self%record_dt()
+               end do
+            else
+               nland = optval(n_land, bf_n_land_default)
+               fland = optval(land_factor, bf_land_factor_default)
+               if (nland < 1 .or. fland <= 0.0_dp) then
+                  call nek_stop_error('n_land >= 1 and land_factor > 0 required.', this_module, this_procedure)
+               end if
+               call self%begin(period, nsteps_estimate=ceiling(period/dt) + nland)
+               istep = 0; iland = 0
+               landing = .false.
+               do while (iland < nland)
+                  istep = istep + 1
+                  if (.not. landing) call self%check_landing(dtland, landing, time, period, nland, fland)
+                  if (landing) param(12) = -dtland
+                  call self%record_fields()
+                  call nek_advance()
+                  call self%record_dt(count_stats=.not. landing)
+                  if (landing) iland = iland + 1
+               end do
+            end if
+            call self%finish(x0)
+         end subroutine traj_record_period
+
+         real(dp) module function traj_fluctuation(self, nsamples) result(fluct)
+      !! How much the base flow changes over the period: max |u(t) - u(0)| /
+      !! max |u(t)| over nsamples times [16], the larger of the velocity and
+      !! each scalar. 0 for a steady base flow. Overwrites nothing in Nek for
+      !! recorded trajectories; the analytical one leaves its last state.
+            class(nek_trajectory), intent(inout) :: self
+            integer, optional, intent(in) :: nsamples
+      ! internal
+            character(len=*), parameter :: this_procedure = 'traj_fluctuation'
+            real(dp), allocatable :: u0(:), u(:)
+            real(dp), allocatable :: du2(:), u2(:)
+            real(dp) :: a, b
+            integer :: ns, i, k, c, g, ng, i0, i1
+            real(dp), external :: glsum
+            if (.not. self%is_ready) call nek_stop_error('No trajectory.', this_module, this_procedure)
+      ! group 1: velocity, groups 2..: the scalars
+            ng = 1 + size(self%fields%scalars)
+            allocate (u0(self%fields%nloc), u(self%fields%nloc), du2(ng), u2(ng))
+            du2 = 0.0_dp; u2 = 0.0_dp
+            ns = min(optval(nsamples, 16), self%grid%n)
+            call self%state_at(1, 0.0_dp, u0)
+            do i = 0, ns - 1
+               k = 1 + (i*self%grid%n)/ns
+               call self%state_at(k, self%grid%get_t(k - 1), u)
+               do g = 1, ng
+                  a = 0.0_dp; b = 0.0_dp
+                  do c = merge(1, self%fields%nvel + g - 1, g == 1), merge(self%fields%nvel, self%fields%nvel + g - 1, g == 1)
+                     i0 = self%fields%offs(c) + 1
+                     i1 = self%fields%offs(c) + self%fields%lens(c)
+                     a = a + sum((u(i0:i1) - u0(i0:i1))**2)
+                     b = b + sum(u(i0:i1)**2)
+                  end do
+                  du2(g) = max(du2(g), glsum(a, 1))
+                  u2(g)  = max(u2(g),  glsum(b, 1))
+               end do
+            end do
+            fluct = 0.0_dp
+            do g = 1, ng
+               if (u2(g) > 0.0_dp) fluct = max(fluct, sqrt(du2(g)/u2(g)))
+            end do
+         end function traj_fluctuation
+
       end submodule base_trajectory
