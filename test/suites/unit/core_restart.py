@@ -8,7 +8,7 @@ exact only with velocity residualProj = no: with projections, a solve depends
 on the previous ones. nek_upo_jacobian has its own restart code, not tested.
 """
 from lib.neklabUnit import merged
-from suites.unit.core_common import CavityCase, CylinderCase, restart
+from suites.unit.core_common import CavityCase, ChannelCase, CylinderCase, restart
 
 
 class Core_Restart(CylinderCase):

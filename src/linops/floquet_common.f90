@@ -127,7 +127,6 @@
          ! internal
          character(len=128) :: msg
          integer :: nrst
-         call check_heat(if_temp, caller)
          if (.not. orbit%is_ready) call nek_stop_error('The trajectory holds no orbit.', this_module, caller)
          if (if_temp) then
             if (.not. any(orbit%fields%scalars == 1)) then

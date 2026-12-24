@@ -1,4 +1,4 @@
-"""What the core unit tests share: the two cases and the restart check names.
+"""What the core unit tests share: the cases and the restart check names.
 
 Not a suite: the classes here have no folder, so they are not tests. The case
 does not appear in the test names; each test names it in its docstring and in
@@ -40,4 +40,19 @@ class CavityCase(UnitTest):
       "VELOCITY":    {"viscosity": math.sqrt(PR / RA), "residualProj": "no"},
       "TEMPERATURE": {"conductivity": 1.0 / math.sqrt(RA * PR), "residualProj": "no"},
       "PRESSURE":    {"residualProj": "no"},
+   }
+
+
+class ChannelCase(UnitTest):
+   """Pulsatile plane Poiseuille flow, analytical base flow.
+
+   Re = 500 on the half-width and the centreline velocity: a short period,
+   5.03 at Wo = 25. The Womersley number and the amplitude are settings of the
+   .usr. The regression test core_channel_floquet runs at Re = 7500.
+   """
+   name = "channel"
+   par = {
+      "GENERAL":  {"stopAt": "numSteps", "numSteps": 1, "variableDt": "no"},
+      "VELOCITY": {"viscosity": -500.0, "residualProj": "no"},
+      "PRESSURE": {"residualProj": "no"},
    }
