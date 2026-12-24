@@ -19,13 +19,13 @@ class RayleighBenardUnitTest(UnitTest):
    }
 
 
-class Core_Rayleigh_Benard_Fixed_Point(RayleighBenardUnitTest):
-   """Vectors with temperature, exptA_temp, nek_temp_system and its Jacobian,
-   on the conduction state u = 0, T = 1 - y (built in rayBen.usr)."""
-   folder = "rayBen_fixed_point"
-   checks = [
-      "nek_dvector_temp.axioms",
-      *linop("exptA_temp_linop.axioms"),
-      "nek_temp_system.linearization",
-      *linop("nek_temp_system%jacobian.axioms"),
-   ]
+#class Core_Systems_FP_Temp(RayleighBenardUnitTest):
+#   """Vectors with temperature, exptA_temp, nek_temp_system and its Jacobian,
+#   on the conduction state u = 0, T = 1 - y (built in rayBen.usr)."""
+#   folder = "core_systems_FP_temp"
+#   checks = [
+#      "nek_dvector_temp.axioms",
+#      *linop("exptA_temp_linop.axioms"),
+#      "nek_temp_system.linearization",
+#      *linop("nek_temp_system%jacobian.axioms"),
+#   ]

@@ -12,9 +12,9 @@ from lib.neklabUnit import linop
 from suites.unit.core_common import CavityCase, CylinderCase
 
 
-class Core_Systems_Fixed_Point(CylinderCase):
+class Core_Systems_FP(CylinderCase):
    """Real vectors, nek_system and its Jacobian. Cylinder, steady BF.fld."""
-   folder = "core_systems_fixed_point"
+   folder = "core_systems_FP"
    checks = [
       "nek_dvector.axioms",
       "nek_system.linearization",
@@ -22,9 +22,9 @@ class Core_Systems_Fixed_Point(CylinderCase):
    ]
 
 
-class Core_Systems_Fixed_Point_Temp(CavityCase):
+class Core_Systems_FP_Temp(CavityCase):
    """The same with temperature. Heated cavity, steady BF.fld (regression reference)."""
-   folder = "core_systems_fixed_point_temp"
+   folder = "core_systems_FP_temp"
    checks = [
       "nek_dvector_temp.axioms",
       "nek_temp_system.linearization",
@@ -32,13 +32,13 @@ class Core_Systems_Fixed_Point_Temp(CavityCase):
    ]
 
 
-class Core_Systems_Periodic_Orbit(CylinderCase):
+class Core_Systems_UPO(CylinderCase):
    """Extended vectors, nek_upo_system and its Jacobian. Cylinder, unsteady snapshot.fld.
 
    The state is not on an orbit: the checks hold for any trajectory. The base
    flow of the Jacobian comes from snapshots, then from the Fourier series.
    """
-   folder = "core_systems_periodic_orbit"
+   folder = "core_systems_UPO"
    checks = [
       "nek_ext_dvector.axioms",
       "nek_upo_system.linearization",
