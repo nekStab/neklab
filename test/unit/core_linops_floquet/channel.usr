@@ -1,8 +1,7 @@
 c-----------------------------------------------------------------------
 c     UNIT TEST -- floquet_linop
 c
-c     Case: pulsatile plane Poiseuille flow at a low Reynolds number (short
-c     period).
+c     Case: pulsatile plane Poiseuille flow at a low Reynolds number (short period).
 c
 c     Three orbits:
 c        snapshots    one period of the nonlinear equations with the exact
@@ -44,20 +43,10 @@ c     omega_PS = 3 omega; Q and Wo are the same.
 c-----------------------------------------------------------------------
       include 'neklab_test_helpers.f'
 c-----------------------------------------------------------------------
-      module channel_forcing
-c     body force of the base flow, set in userchk, used in userf:
-c        f(t) = ch_f0 + Re[ ch_fhat exp(i ch_om t) ]
-      use LightKrylov, only: dp
-      implicit none
-      real(dp) :: ch_f0, ch_om
-      complex(dp) :: ch_fhat
-      end module channel_forcing
-c-----------------------------------------------------------------------
       subroutine userchk
       use LightKrylov
       use neklab
       use neklab_test_helpers
-      use channel_forcing
       implicit none
       include 'SIZE'
       include 'TOTAL'
@@ -85,6 +74,10 @@ c     -------------------------------------------------------------------
       real(dp), parameter :: q0 = 4.0_dp/3.0_dp
       complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
       complex(dp) :: s_wo, w_y
+      ! Its body force f(t) = ch_f0 + Re[ ch_fhat exp(i ch_om t) ], for userf
+      real(dp) :: ch_f0, ch_om
+      complex(dp) :: ch_fhat
+      common /channel_forcing/ ch_fhat, ch_f0, ch_om
       real(dp) :: rey, om, period, x1, y1, u_ex
       integer  :: i, n
       ! Orbits
@@ -284,14 +277,17 @@ c     ---- what this run uses, in the log
       end
 c-----------------------------------------------------------------------
       subroutine userf (ix,iy,iz,ieg)
-c     body force of the base flow (channel_forcing); none on the perturbation
-      use channel_forcing
+c     body force of the base flow (set in userchk); none on the perturbation
+      use LightKrylov, only: dp
       implicit none
       include 'SIZE'
       include 'SOLN'            ! jp
       include 'TSTEP'           ! time
       include 'NEKUSE'
       integer ix,iy,iz,ieg
+      real(dp) :: ch_f0, ch_om
+      complex(dp) :: ch_fhat
+      common /channel_forcing/ ch_fhat, ch_f0, ch_om
       complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
       ffx = 0.0
       ffy = 0.0
