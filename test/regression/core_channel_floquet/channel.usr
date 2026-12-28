@@ -7,9 +7,9 @@ c     alpha2 = 0: growth rate omega_i(Wo, Q). Q = 0.05 at Wo = 25: unstable,
 c     about half the growth rate of the steady flow.
 c
 c     bf_mode: base flow of the linear runs
-c        0  BF_SNAPSHOT  one nonlinear period, recorded (init)
-c        1  BF_FOURIER   the same, Fourier series (init)
-c        2  analytical   its Fourier coefficients, no nonlinear run (attach)
+c        0  BF_SNAPSHOT  one nonlinear period, recorded
+c        1  BF_FOURIER   the same, Fourier series
+c        2  analytical   its Fourier coefficients, no nonlinear run
 c     All three must give the same growth rate.
 c
 c     full: from noise          fast: from a wave with alpha = 1
@@ -21,48 +21,58 @@ c     modulo 2 pi/T only), dir/adj_omega_i_PS (units of Pier & Schmid),
 c     mu_abs, bf_closure, nsteps.
 c     Checks: the leading multipliers are a complex pair, direct = adjoint.
 c-----------------------------------------------------------------------
+c     Base flow: exact solution of the Navier-Stokes equations for the forcing
+c     in userf. Half-width h = 1, y in [-1,1], x periodic, nu = 1/Re:
+c
+c        U(y,t) = ub0 + ubc cos(om t) + ubs sin(om t)
+c               = Q0/(2h) 3/2 (1 - y**2) + Q0 Q/(2h) Re[ W(y) exp(i om t) ]
+c
+c        W(y) = ( cosh(s y)/cosh(s) - 1 )/( tanh(s)/s - 1 ),  s = sqrt(i) Wo
+c        om   = Wo**2/Re
+c
+c     Q0 = 4/3: mean centreline velocity 1. Pier & Schmid (JFM 815, 2017) use
+c     2h and the mean velocity: Re_PS = 4/3 Re, alpha_PS = 2 alpha,
+c     omega_PS = 3 omega; Q and Wo are the same.
+c-----------------------------------------------------------------------
       include 'neklab_test_helpers.f'
 c-----------------------------------------------------------------------
-c     Base flow
-c
-c     Units: half-width 1, centreline velocity of the mean flow 1;
-c     y in [-1,1], x periodic of length 2 pi (alpha = 1). nu = 1/Re is the
-c     viscosity of the .par; Wo and Q are set by channel_set.
-c
-c        U(y,t) = 1 - y**2 + (2/3) Q Re[ W(y) exp(i Om t) ]
-c        W = (cosh(s y)/cosh(s) - 1)/(tanh(s)/s - 1),  s = sqrt(i) Wo
-c        Om = Wo**2/Re,  flow rate 4/3 (1 + Q cos(Om t))
-c        body force f(t) = 2/Re + (2/3) Q Re[ -i Om/(tanh(s)/s - 1)
-c                                              exp(i Om t) ]
-c
-c     Pier & Schmid (JFM 815, 2017) use 2h and the mean velocity:
-c        Re_PS = 4/3 Re, alpha_PS = 2 alpha, omega_PS = 3 omega,
-c        their Q-tilde = Q, Wo is the same
-c-----------------------------------------------------------------------
-      module channel_flow
-c     data of the base flow, set by channel_set. No procedures here: the
-c     harness looks for the settings above the first "contains".
+      module channel_forcing
+c     body force of the base flow, set in userchk, used in userf:
+c        f(t) = ch_f0 + Re[ ch_fhat exp(i ch_om t) ]
       use LightKrylov, only: dp
       implicit none
-      public
-      real(dp) :: ch_re, ch_wo, ch_q, ch_om
-      real(dp) :: ch_period
-      complex(dp) :: ch_fhat                     ! body force
-      real(dp), allocatable :: ch_u0(:)          ! U: steady part,
-      real(dp), allocatable :: ch_uc(:), ch_us(:) ! cos and sin parts
-      end module channel_flow
+      real(dp) :: ch_f0, ch_om
+      complex(dp) :: ch_fhat
+      end module channel_forcing
 c-----------------------------------------------------------------------
       subroutine userchk
       use neklab
       use neklab_test_helpers
-      use channel_flow
+      use LightKrylov, only: dp
+      use channel_forcing
       implicit none
       include 'SIZE'
       include 'TOTAL'
 
-      ! Linear operator, base flow over one period
+      ! Linear operator
       type(floquet_linop), allocatable :: floq
+      ! Orbit: one of the first three, moved into the last
+      type(nek_snapshot_trajectory), allocatable :: snapshots
+      type(nek_fourier_trajectory), allocatable :: fourier, analytical
       class(nek_trajectory), allocatable :: orbit
+      ! Base flow: Fourier components
+      real(dp), dimension(lx1*ly1*lz1*lelv) :: ub0, ubc, ubs
+      real(dp), parameter :: q0 = 4.0_dp/3.0_dp
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
+      complex(dp) :: s_wo, w_y
+      real(dp) :: rey, om, period, x1, y1
+      integer :: i, n
+      ! Landing of the recorded run on T
+      integer, parameter :: n_land = 2
+      real(dp), parameter :: land_factor = 2.5_dp
+      real(dp) :: dtland
+      integer :: iland
+      logical :: landing
       ! State vectors
       type(nek_dvector), allocatable :: bf, x0
       ! Eigenvectors
@@ -107,41 +117,96 @@ c     -------------------------------------------------------------------
          call bf%init(); call x0%init()
          call nek_init_basis(eigvecs, use_rst=use_rst)
 
-         ! Start of the Krylov iteration: a wave with alpha = 1
+         ! Start of the Krylov iteration: a wave with alpha = 1, divergence-free,
+         ! zero at the walls, streamfunction (1 - y**2)**2 cos(x)
+         n = lx1*ly1*lz1*nelv
+         do i = 1, n
+            x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
+            vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)*cos(x1)
+            vy(i,1,1,1) = (1.0_dp - y1**2)**2*sin(x1)
+            vz(i,1,1,1) = 0.0_dp
+         end do
          call rzero(pr, lx2*ly2*lz2*nelv)
-         call channel_wave(1)
          call nek2vec(x0, vx, vy, vz, pr, t)
 
-         ! Base flow at t = 0
-         call channel_set(1.0_dp/param(2), womersley, q_osc)
-         call channel_bf(0.0_dp)
+         ! ---- base flow
+         rey    = 1.0_dp/param(2)
+         om     = womersley**2/rey
+         period = 8.0_dp*atan(1.0_dp)/om
+         s_wo   = sqrt(im)*womersley
+         n      = lx1*ly1*lz1*nelv
+         do i = 1, n
+            y1  = ym1(i,1,1,1)
+            w_y = (cosh(s_wo*y1)/cosh(s_wo) - 1.0_dp)/(tanh(s_wo)/s_wo - 1.0_dp)
+            ub0(i) =  0.5_dp*q0*1.5_dp*(1.0_dp - y1**2)
+            ubc(i) =  0.5_dp*q0*q_osc*real(w_y, dp)
+            ubs(i) = -0.5_dp*q0*q_osc*aimag(w_y)
+         end do
+
+         ! ---- its body force, applied in userf
+         ch_om   = om
+         ch_f0   = 1.5_dp*q0/rey
+         ch_fhat = -0.5_dp*q0*q_osc*im*om/(tanh(s_wo)/s_wo - 1.0_dp)
+
+         ! ---- the base flow at t = 0
+         do i = 1, n
+            vx(i,1,1,1) = ub0(i) + ubc(i)
+            vy(i,1,1,1) = 0.0_dp
+            vz(i,1,1,1) = 0.0_dp
+         end do
          call nek2vec(bf, vx, vy, vz, pr, t)
          call report('bf_norm', bf%norm())
-         call report('period', ch_period)
+         call report('period', period)
 
-         ! Floquet operator
+         ! ---- the orbit
          if (bf_mode == 2) then
-            allocate(nek_fourier_trajectory :: orbit)
-            select type (orbit)
-            type is (nek_fourier_trajectory)
-               call orbit%init(kmax=1)
-               call orbit%begin_series(ch_period)
-               call rzero(vy, lx1*ly1*lz1*nelv)
-               call rzero(vz, lx1*ly1*lz1*nelv)
-               call orbit%set_cos(0, ch_u0, vy, vz, t)
-               call orbit%set_cos(1, ch_uc, vy, vz, t)
-               call orbit%set_sin(1, ch_us, vy, vz, t)
-               call orbit%close_series(cfl_limit=cfl_limit)
-            end select
-            call floq%attach(orbit)
+            ! exact solution, from its Fourier components (vy = vz = 0 here)
+            allocate(analytical)
+            call analytical%init(kmax=1)
+            call analytical%begin_series(period)
+            call analytical%set_cos(0, ub0, vy, vz, t)
+            call analytical%set_cos(1, ubc, vy, vz, t)
+            call analytical%set_sin(1, ubs, vy, vz, t)
+            call analytical%close_series(cfl_limit=cfl_limit)
+            call move_alloc(analytical, orbit)
          else
-            call floq%init(bf, ch_period,
-     &                     cfl_limit     = cfl_limit,
-     &                     baseflow_mode = bf_mode,
-     &                     fourier_kmax  = fourier_kmax,
-     &                     fourier_tol   = fourier_tol)
-            call report('bf_closure', floq%closure)
+            if (bf_mode == BF_FOURIER) then
+               allocate(fourier)
+               call fourier%init(kmax=fourier_kmax, tol=fourier_tol)
+               call move_alloc(fourier, orbit)
+            else
+               allocate(snapshots)
+               call snapshots%init()
+               call move_alloc(snapshots, orbit)
+            end if
+
+            ! one period of the nonlinear equations from bf (force: userf). dt
+            ! follows the CFL; the last n_land steps are equal and end on T
+            call vec2nek(vx, vy, vz, pr, t, bf)
+            call setup_nonlinear_solver(endtime     = period,
+     &                                  variable_dt = .true.,
+     &                                  cfl_limit   = cfl_limit,
+     &                                  silent      = .true.)
+            time = 0.0_dp
+            call orbit%begin(period, vx, vy, vz, t,
+     &                       nsteps_estimate=ceiling(period/dt) + n_land)
+            istep = 0; iland = 0
+            landing = .false.
+            do while (iland < n_land)
+               istep = istep + 1
+               if (.not. landing) call orbit%check_landing(dtland, landing,
+     &                                    time, period, n_land, land_factor)
+               if (landing) param(12) = -dtland
+               call nek_advance()
+               call orbit%record(dt, vx, vy, vz, t, count_stats=.not. landing)
+               if (landing) iland = iland + 1
+            end do
+            call orbit%finish(bf)
          end if
+
+         ! ---- Floquet operator
+         call floq%attach(orbit)
+         if (bf_mode < 2) call report('bf_closure', floq%closure)
          call report('nsteps', real(floq%orbit%get_nsteps(), dp))
 
          do imode = 1, 2
@@ -188,131 +253,20 @@ c     -------------------------------------------------------------------
       return
       end
 c-----------------------------------------------------------------------
-      subroutine channel_set(re, wo, q)
-c     parameters and Fourier components; call it once the mesh is set up
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp), intent(in) :: re, wo, q
-      include 'SIZE'
-      include 'TOTAL'
-      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
-      real(dp), parameter :: q0 = 4.0_dp/3.0_dp ! centreline velocity 1
-      complex(dp) :: s
-      integer :: n
-      ch_re = re; ch_wo = wo; ch_q = q
-      ch_om = wo**2/re
-      ch_period = 8.0_dp*atan(1.0_dp)/ch_om
-      s = sqrt(im)*wo
-      ch_fhat = -0.5_dp*q0*q*im*ch_om/(tanh(s)/s - 1.0_dp)
-      n = lx1*ly1*lz1*nelv
-      if (allocated(ch_u0)) deallocate(ch_u0, ch_uc, ch_us)
-      allocate(ch_u0(n), ch_uc(n), ch_us(n))
-      call compute_baseflow_modes(ch_u0, ch_uc, ch_us, wo, q, q0)
-      end subroutine channel_set
-c-----------------------------------------------------------------------
-      subroutine compute_baseflow_modes(u0, uc, us, wo, q, q0)
-c     Fourier components of the pulsating base flow, streamwise direction:
-c
-c        U(y,t) = u0 + uc cos(om t) + us sin(om t)
-c               = Q0/(2h) 3/2 (1 - xi**2) + Q0 Q/(2h) Re[ W(xi) exp(i om t) ]
-c
-c        W(xi) = ( cosh(sqrt(i) xi Wo)/cosh(sqrt(i) Wo) - 1 )
-c              / ( tanh(sqrt(i) Wo)/(sqrt(i) Wo) - 1 )
-c
-c        xi = y/h, h = 1 the half-width, Wo = h sqrt(om/nu)
-      use LightKrylov, only: dp
-      implicit none
-      include 'SIZE'
-      include 'GEOM'            ! YM1
-      real(dp), intent(out) :: u0(*)   ! mean
-      real(dp), intent(out) :: uc(*)   ! factor of cos(om t)
-      real(dp), intent(out) :: us(*)   ! factor of sin(om t)
-      real(dp), intent(in) :: wo       ! Womersley number
-      real(dp), intent(in) :: q        ! rel. amplitude of the oscillating part
-      real(dp), intent(in) :: q0       ! flow rate of the steady part
-      real(dp), parameter :: h = 1.0_dp
-      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
-      complex(dp) :: s, w
-      real(dp) :: xi, qosc
-      integer :: i, ntot
-      ntot = lx1*ly1*lz1*nelv
-      qosc = q0*q
-      s = sqrt(im)*wo
-      do i = 1, ntot
-         xi = ym1(i,1,1,1)/h
-         w  = (cosh(s*xi)/cosh(s) - 1.0_dp)/(tanh(s)/s - 1.0_dp)
-         u0(i) =  q0/(2.0_dp*h)*1.5_dp*(1.0_dp - xi**2)
-         uc(i) =  qosc/(2.0_dp*h)*real(w, dp)
-         us(i) = -qosc/(2.0_dp*h)*aimag(w)
-      end do
-      end subroutine compute_baseflow_modes
-c-----------------------------------------------------------------------
-      function channel_force(tf) result(f)
-c     body force that drives the flow
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp) :: f
-      real(dp), intent(in) :: tf
-      f = 2.0_dp/ch_re + real(ch_fhat, dp)*cos(ch_om*tf)
-     &                 - aimag(ch_fhat)*sin(ch_om*tf)
-      end function channel_force
-c-----------------------------------------------------------------------
-      subroutine channel_bf(tbf)
-c     base flow at time tbf -> vx, vy, vz
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp), intent(in) :: tbf
-      include 'SIZE'
-      include 'TOTAL'
-      real(dp) :: c, s
-      integer :: i, n
-      n = lx1*ly1*lz1*nelv
-      c = cos(ch_om*tbf); s = sin(ch_om*tbf)
-      do i = 1, n
-         vx(i,1,1,1) = ch_u0(i) + c*ch_uc(i) + s*ch_us(i)
-         vy(i,1,1,1) = 0.0_dp
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      end subroutine channel_bf
-c-----------------------------------------------------------------------
-      subroutine channel_wave(m)
-c     divergence-free field of wavenumber m, zero at the walls, -> vx, vy:
-c     streamfunction (1 - y**2)**2 cos(m x)/m
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      integer, intent(in) :: m
-      include 'SIZE'
-      include 'TOTAL'
-      real(dp) :: x1, y1, rm
-      integer :: i, n
-      n = lx1*ly1*lz1*nelv
-      rm = real(m, dp)
-      do i = 1, n
-         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
-         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)*cos(rm*x1)/rm
-         vy(i,1,1,1) = (1.0_dp - y1**2)**2*sin(rm*x1)
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      end subroutine channel_wave
-c-----------------------------------------------------------------------
       subroutine userf (ix,iy,iz,ieg)
-c     the driving acts on the base flow only
-      use LightKrylov, only: dp
+c     body force of the base flow (channel_forcing); none on the perturbation
+      use channel_forcing
       implicit none
       include 'SIZE'
       include 'SOLN'            ! jp
       include 'TSTEP'           ! time
       include 'NEKUSE'
       integer ix,iy,iz,ieg
-      real(dp), external :: channel_force
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
       ffx = 0.0
       ffy = 0.0
       ffz = 0.0
-      if (jp.eq.0) ffx = channel_force(time)
+      if (jp.eq.0) ffx = ch_f0 + real(ch_fhat*exp(im*ch_om*time), dp)
       end
 c-----------------------------------------------------------------------
       subroutine userbc (ix,iy,iz,iside,ieg)

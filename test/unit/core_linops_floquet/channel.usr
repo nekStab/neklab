@@ -1,57 +1,63 @@
 c-----------------------------------------------------------------------
-c     UNIT TEST -- floquet_linop, recorded and analytical orbits
+c     UNIT TEST -- floquet_linop
 c
 c     Case: pulsatile plane Poiseuille flow at a low Reynolds number (short
-c     period), base flow known analytically (channel_bf).
+c     period).
 c
-c        floquet_linop.axioms         linearity, adjoint (recorded orbit)
+c     Three orbits:
+c        snapshots    one period of the nonlinear equations with the exact
+c                     force, from the exact solution at t = 0, every state
+c        Fourier      the same run as a Fourier series
+c        analytical   the exact solution, from its Fourier components
+c     The first two are the orbit of the discretised equations. It differs from
+c     the exact solution by the discretisation error.
+c
+c        floquet_linop.orbit          recorded orbit = exact solution, up to the
+c                                     discretisation error (checks the force)
+c        floquet_linop.axioms         linearity, adjoint (snapshots)
 c        floquet_linop.linearisation  Phi(X + eps d) - Phi(X) = eps M d + O(eps**2)
-c                                     Phi: one nonlinear period, same time steps
-c        floquet_linop.fourier        M d with the Fourier orbit = snapshots
-c        floquet_linop.analytical     M d with the analytical orbit = snapshots,
-c                                     up to the error of the recorded orbit
-c        floquet_linop.restart        two periods with restart fields = one run
-c        floquet_linop.adj.restart    over 2 T (analytical orbit of period 2 T)
+c        floquet_linop.fourier        M d, Fourier = snapshots
+c        floquet_linop.analytical     M d, analytical = snapshots, up to the
+c                                     discretisation error
+c
+c     Linearisation: Phi is the discrete map over one period, M must be its
+c     derivative. M therefore uses the orbit recorded from Phi itself. With the
+c     analytical orbit the order would drop to 1.
+c
+c     The restart fields are tested in core_restart_floquet.
 c
 c     Settings: the initialised variables at the top of userchk. The test
-c     harness (suites/unit/core_floquet.py) edits them in its scratch copy.
+c     harness (suites/unit/core_linops.py) edits them in its scratch copy.
+c-----------------------------------------------------------------------
+c     Base flow: exact solution of the Navier-Stokes equations for the forcing
+c     in userf. Half-width h = 1, y in [-1,1], x periodic, nu = 1/Re:
+c
+c        U(y,t) = ub0 + ubc cos(om t) + ubs sin(om t)
+c               = Q0/(2h) 3/2 (1 - y**2) + Q0 Q/(2h) Re[ W(y) exp(i om t) ]
+c
+c        W(y) = ( cosh(s y)/cosh(s) - 1 )/( tanh(s)/s - 1 ),  s = sqrt(i) Wo
+c        om   = Wo**2/Re
+c
+c     Q0 = 4/3: mean centreline velocity 1. Pier & Schmid (JFM 815, 2017) use
+c     2h and the mean velocity: Re_PS = 4/3 Re, alpha_PS = 2 alpha,
+c     omega_PS = 3 omega; Q and Wo are the same.
 c-----------------------------------------------------------------------
       include 'neklab_test_helpers.f'
 c-----------------------------------------------------------------------
-c     Base flow
-c
-c     Units: half-width 1, centreline velocity of the mean flow 1;
-c     y in [-1,1], x periodic of length 2 pi (alpha = 1). nu = 1/Re is the
-c     viscosity of the .par; Wo and Q are set by channel_set.
-c
-c        U(y,t) = 1 - y**2 + (2/3) Q Re[ W(y) exp(i Om t) ]
-c        W = (cosh(s y)/cosh(s) - 1)/(tanh(s)/s - 1),  s = sqrt(i) Wo
-c        Om = Wo**2/Re,  flow rate 4/3 (1 + Q cos(Om t))
-c        body force f(t) = 2/Re + (2/3) Q Re[ -i Om/(tanh(s)/s - 1)
-c                                              exp(i Om t) ]
-c
-c     Pier & Schmid (JFM 815, 2017) use 2h and the mean velocity:
-c        Re_PS = 4/3 Re, alpha_PS = 2 alpha, omega_PS = 3 omega,
-c        their Q-tilde = Q, Wo is the same
-c-----------------------------------------------------------------------
-      module channel_flow
-c     data of the base flow, set by channel_set. No procedures here: the
-c     harness looks for the settings above the first "contains".
+      module channel_forcing
+c     body force of the base flow, set in userchk, used in userf:
+c        f(t) = ch_f0 + Re[ ch_fhat exp(i ch_om t) ]
       use LightKrylov, only: dp
       implicit none
-      public
-      real(dp) :: ch_re, ch_wo, ch_q, ch_om
-      real(dp) :: ch_period
-      complex(dp) :: ch_fhat                     ! body force
-      real(dp), allocatable :: ch_u0(:)          ! U: steady part,
-      real(dp), allocatable :: ch_uc(:), ch_us(:) ! cos and sin parts
-      end module channel_flow
+      real(dp) :: ch_f0, ch_om
+      complex(dp) :: ch_fhat
+      end module channel_forcing
 c-----------------------------------------------------------------------
       subroutine userchk
       use LightKrylov
       use neklab
       use neklab_test_helpers
-      use channel_flow
+      use channel_forcing
       implicit none
       include 'SIZE'
       include 'TOTAL'
@@ -62,6 +68,7 @@ c     ---- Settings -----------------------------------------------------
       integer  :: nst_period   = 200        ! steps per period (constant dt)
       real(dp) :: ptol         = 1.0e-10_dp ! pressure tolerance
       real(dp) :: p2v_factor   = 0.01_dp    ! vtol = ptol*p2v_factor
+      real(dp) :: orbit_err    = 1.0e-3_dp  ! max |u_recorded - u_exact|
       integer  :: ntrials_lin  = 2          ! operator axioms (time integrations)
       logical  :: verb         = .true.     ! verbose output
       real(dp) :: lin_tol      = 1.0e-7_dp  ! operator axioms
@@ -71,16 +78,29 @@ c     ---- Settings -----------------------------------------------------
       real(dp) :: min_order    = 1.8_dp     ! expected 2
       real(dp) :: fourier_err  = 1.0e-5_dp  ! |M_fourier d - M d|/|M d|
       real(dp) :: ana_err      = 1.0e-2_dp  ! |M_analytical d - M d|/|M d|
-      real(dp) :: rst_tol      = 1.0e-9_dp  ! restart
 c     -------------------------------------------------------------------
 
-      type(floquet_linop), allocatable :: floq, floq2, floq4
+      ! Base flow: Fourier components
+      real(dp), dimension(lx1*ly1*lz1*lelv) :: ub0, ubc, ubs
+      real(dp), parameter :: q0 = 4.0_dp/3.0_dp
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
+      complex(dp) :: s_wo, w_y
+      real(dp) :: rey, om, period, x1, y1, u_ex
+      integer  :: i, n
+      ! Orbits
+      type(nek_snapshot_trajectory), allocatable :: snapshots
+      type(nek_fourier_trajectory), allocatable :: fourier, analytical
+      class(nek_trajectory), allocatable :: orbit
+      ! Operators: snapshots, the other two
+      type(floquet_linop), allocatable :: floq, floq2
+      ! Vectors
       type(nek_dvector), allocatable :: bf, d, Md, y, xp, phi0
       real(dp), allocatable :: errs(:), orders(:)
       real(dp) :: maxerr(4), err, eps
       logical  :: ok
       integer  :: k
       character(len=128) :: msg
+      real, external :: glmax
 
 c     ---- what this run uses, in the log
       call log_section('unit test settings (core_linops_floquet)')
@@ -89,6 +109,7 @@ c     ---- what this run uses, in the log
       call log_setting('nst_period', nst_period)
       call log_setting('ptol', ptol)
       call log_setting('p2v_factor', p2v_factor)
+      call log_setting('orbit_err', orbit_err)
       call log_setting('ntrials_lin', ntrials_lin)
       call log_setting('verb', verb)
       call log_setting('lin_tol', lin_tol)
@@ -98,33 +119,87 @@ c     ---- what this run uses, in the log
       call log_setting('min_order', min_order)
       call log_setting('fourier_err', fourier_err)
       call log_setting('ana_err', ana_err)
-      call log_setting('rst_tol', rst_tol)
 
-      allocate(floq, floq2, floq4, bf, d, Md, y, xp, phi0)
+      allocate(floq, floq2, bf, d, Md, y, xp, phi0)
       call bf%init(); call d%init(); call Md%init()
       call y%init(); call xp%init(); call phi0%init()
 
-      ! ---- base flow at t = 0
-      call channel_set(1.0_dp/param(2), womersley, q_osc)
+      ! ---- base flow
+      rey    = 1.0_dp/param(2)
+      om     = womersley**2/rey
+      period = 8.0_dp*atan(1.0_dp)/om
+      s_wo   = sqrt(im)*womersley
+      n      = lx1*ly1*lz1*nelv
+      do i = 1, n
+         y1  = ym1(i,1,1,1)
+         w_y = (cosh(s_wo*y1)/cosh(s_wo) - 1.0_dp)/(tanh(s_wo)/s_wo - 1.0_dp)
+         ub0(i) =  0.5_dp*q0*1.5_dp*(1.0_dp - y1**2)
+         ubc(i) =  0.5_dp*q0*q_osc*real(w_y, dp)
+         ubs(i) = -0.5_dp*q0*q_osc*aimag(w_y)
+      end do
+
+      ! ---- its body force, applied in userf
+      ch_om   = om
+      ch_f0   = 1.5_dp*q0/rey
+      ch_fhat = -0.5_dp*q0*q_osc*im*om/(tanh(s_wo)/s_wo - 1.0_dp)
+
+      ! ---- X: the base flow at t = 0
+      do i = 1, n
+         vx(i,1,1,1) = ub0(i) + ubc(i)
+         vy(i,1,1,1) = 0.0_dp
+         vz(i,1,1,1) = 0.0_dp
+      end do
       call rzero(pr, lx2*ly2*lz2*nelv)
-      call channel_bf(0.0_dp)
       call nek2vec(bf, vx, vy, vz, pr, t)
 
-      ! ---- perturbation: two waves, so that the quadratic term is not zero
-      call channel_wave(2)
-      call nek2vec(y, vx, vy, vz, pr, t)
-      call channel_wave(1)
+      ! ---- d: divergence-free, zero at the walls. 
+      ! Streamfunction: (1 - y**2)**2 ( cos(x) + cos(2x)/4 )
+      do i = 1, n
+         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
+         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)    * (cos(x1) + 0.25_dp * cos(2.0_dp*x1))
+         vy(i,1,1,1) =            (1.0_dp - y1**2)**2 * (sin(x1) + 0.5_dp  * sin(2.0_dp*x1))
+         vz(i,1,1,1) = 0.0_dp
+      end do
       call nek2vec(d, vx, vy, vz, pr, t)
-      call d%axpby(0.5_dp, y, 1.0_dp)
       call d%scal(1.0_dp/d%norm())
 
-      ! ---- axioms, on the recorded orbit
-      dt = ch_period/nst_period
-      call floq%init(bf, ch_period,
-     &                      ptol             = ptol,
-     &                      p2v_factor       = p2v_factor,
-     &                      variable_dt      = .false.,
-     &                      recompute_dt     = .false.)
+      ! ---- one period of the nonlinear equations from X (force: userf):
+      !      snapshots, Fourier series, Phi(X)
+      call vec2nek(vx, vy, vz, pr, t, bf)
+      dt = period/nst_period
+      call setup_nonlinear_solver(endtime      = period,
+     &                            recompute_dt = .false.,
+     &                            ptol         = ptol,
+     &                            vtol         = ptol*p2v_factor,
+     &                            silent       = .true.)
+      allocate(snapshots, fourier)
+      call snapshots%init()
+      call fourier%init(kmax=4, tol=1.0e-14_dp)
+      time = 0.0_dp
+      call snapshots%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
+      call fourier%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
+      err = 0.0_dp
+      do istep = 1, nsteps
+         call nek_advance()
+         call snapshots%record(dt, vx, vy, vz, t)
+         call fourier%record(dt, vx, vy, vz, t)
+         do i = 1, n
+            u_ex = ub0(i) + ubc(i)*cos(om*time) + ubs(i)*sin(om*time)
+            err  = max(err, abs(vx(i,1,1,1) - u_ex), abs(vy(i,1,1,1)))
+         end do
+      end do
+      call snapshots%finish(bf)
+      call fourier%finish(bf)
+      call nek2vec(phi0, vx, vy, vz, pr, t)
+
+      err = glmax(err, 1)
+      call report('floquet_linop.orbit_err', err)
+      write(msg, '(2(A,ES9.2))') 'error ', err, ' > ', orbit_err
+      call check('floquet_linop.orbit', err <= orbit_err, tol=orbit_err, info=msg)
+
+      ! ---- axioms (snapshots)
+      call move_alloc(snapshots, orbit)
+      call floq%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
       call report('floquet_linop.closure', floq%closure)
       call report('floquet_linop.fluctuation', floq%fluctuation)
       ok = verify_linop_axioms(floq, bf,
@@ -138,15 +213,28 @@ c     ---- what this run uses, in the log
      &                      max_errors       = maxerr)
       call check_linop('floquet_linop.axioms', ok, maxerr, .true., lin_tol, adj_tol)
 
-      ! ---- linearisation of the period map, same time steps
+      ! ---- linearisation of the period map (snapshots)
       call floq%matvec(d, Md)
-      call period_map(bf, phi0)
       allocate(errs(ntaylor), orders(ntaylor-1))
       eps = eps0
       do k = 1, ntaylor
          call xp%axpby(1.0_dp, bf, 0.0_dp)
-         call xp%axpby(eps, d, 1.0_dp)
-         call period_map(xp, y)
+         call xp%axpby(eps, d, 1.0_dp)          ! X + eps d
+
+         ! Phi(X + eps d): same force, time steps and tolerances as Phi(X)
+         call vec2nek(vx, vy, vz, pr, t, xp)
+         dt = period/nst_period
+         call setup_nonlinear_solver(endtime      = period,
+     &                               recompute_dt = .false.,
+     &                               ptol         = ptol,
+     &                               vtol         = ptol*p2v_factor,
+     &                               silent       = .true.)
+         time = 0.0_dp
+         do istep = 1, nsteps
+            call nek_advance()
+         end do
+         call nek2vec(y, vx, vy, vz, pr, t)
+
          call y%sub(phi0)                       ! Phi(X + eps d) - Phi(X)
          call y%axpby(-eps, Md, 1.0_dp)         !   - eps M d
          errs(k) = y%norm()
@@ -159,16 +247,9 @@ c     ---- what this run uses, in the log
       end do
       call check_taylor('floquet_linop.linearisation', orders, min_order)
 
-      ! ---- Fourier orbit
-      dt = ch_period/nst_period
-      call floq2%init(bf, ch_period,
-     &                      ptol             = ptol,
-     &                      p2v_factor       = p2v_factor,
-     &                      variable_dt      = .false.,
-     &                      recompute_dt     = .false.,
-     &                      baseflow_mode    = BF_FOURIER,
-     &                      fourier_kmax     = 4,
-     &                      fourier_tol      = 1.0e-14_dp)
+      ! ---- Fourier series of the same orbit
+      call move_alloc(fourier, orbit)
+      call floq2%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
       call floq2%matvec(d, y)
       call y%sub(Md)
       err = y%norm()/Md%norm()
@@ -177,7 +258,17 @@ c     ---- what this run uses, in the log
       call check('floquet_linop.fourier', err <= fourier_err, tol=fourier_err, info=msg)
 
       ! ---- analytical orbit
-      call attach_analytical(floq2, 1)
+      call rzero(vy, n)
+      call rzero(vz, n)
+      allocate(analytical)
+      call analytical%init(kmax=1)
+      call analytical%begin_series(period)
+      call analytical%set_cos(0, ub0, vy, vz, t)
+      call analytical%set_cos(1, ubc, vy, vz, t)
+      call analytical%set_sin(1, ubs, vy, vz, t)
+      call analytical%close_series(nsteps=nst_period)
+      call move_alloc(analytical, orbit)
+      call floq2%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
       call floq2%matvec(d, y)
       call y%sub(Md)
       err = y%norm()/Md%norm()
@@ -185,188 +276,27 @@ c     ---- what this run uses, in the log
       write(msg, '(2(A,ES9.2))') 'error ', err, ' > ', ana_err
       call check('floquet_linop.analytical', err <= ana_err,tol=ana_err, info=msg)
 
-      ! ---- restart fields: twice T = once 2 T
-      call attach_analytical(floq4, 2)
-      call check_restart('floquet_linop', floq2, floq4, d, rst_tol)
-      call check_restart('floquet_linop.adj', floq2, floq4, d, rst_tol, adjoint=.true.)
-
       call bf%free(); call d%free(); call Md%free()
       call y%free(); call xp%free(); call phi0%free()
-      deallocate(floq, floq2, floq4, bf, d, Md, y, xp, phi0)
+      deallocate(floq, floq2, bf, d, Md, y, xp, phi0)
       call tests_completed()
       return
-
-      contains
-
-         subroutine attach_analytical(op, nper)
-c        the analytical orbit over nper periods, at the dt of the others
-         type(floquet_linop), intent(inout) :: op
-         integer, intent(in) :: nper
-         class(nek_trajectory), allocatable :: orbit
-         allocate(nek_fourier_trajectory :: orbit)
-         select type (orbit)
-         type is (nek_fourier_trajectory)
-c           frequency of the flow: harmonic nper of nper periods
-            call orbit%init(kmax=nper)
-            call orbit%begin_series(nper*ch_period)
-            call rzero(vy, lx1*ly1*lz1*nelv)
-            call rzero(vz, lx1*ly1*lz1*nelv)
-            call orbit%set_cos(0, ch_u0, vy, vz, t)
-            call orbit%set_cos(nper, ch_uc, vy, vz, t)
-            call orbit%set_sin(nper, ch_us, vy, vz, t)
-            call orbit%close_series(nsteps=nper*nst_period)
-         end select
-         call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
-         end subroutine attach_analytical
-
-         subroutine period_map(x, phi)
-c        one period of the nonlinear equations from x, with the constant dt
-c        and the tolerances of floq%init
-         type(nek_dvector), intent(in) :: x
-         type(nek_dvector), intent(inout) :: phi
-         type(nek_snapshot_trajectory), allocatable :: traj
-         call vec2nek(vx, vy, vz, pr, t, x)
-         dt = ch_period/nst_period
-         call setup_nonlinear_solver(endtime      = ch_period,
-     &                               recompute_dt = .false.,
-     &                               ptol         = ptol,
-     &                               vtol         = ptol*p2v_factor,
-     &                               silent       = .true.)
-         allocate(traj)
-         call traj%init(stem='bf_period_map')
-         call traj%record_period(x, ch_period, .false.)
-         call nek2vec(phi, vx, vy, vz, pr, t)
-         call traj%clear()
-         deallocate(traj)
-         end subroutine period_map
-
-      end subroutine userchk
-c-----------------------------------------------------------------------
-      subroutine channel_set(re, wo, q)
-c     parameters and Fourier components; call it once the mesh is set up
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp), intent(in) :: re, wo, q
-      include 'SIZE'
-      include 'TOTAL'
-      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
-      real(dp), parameter :: q0 = 4.0_dp/3.0_dp ! centreline velocity 1
-      complex(dp) :: s
-      integer :: n
-      ch_re = re; ch_wo = wo; ch_q = q
-      ch_om = wo**2/re
-      ch_period = 8.0_dp*atan(1.0_dp)/ch_om
-      s = sqrt(im)*wo
-      ch_fhat = -0.5_dp*q0*q*im*ch_om/(tanh(s)/s - 1.0_dp)
-      n = lx1*ly1*lz1*nelv
-      if (allocated(ch_u0)) deallocate(ch_u0, ch_uc, ch_us)
-      allocate(ch_u0(n), ch_uc(n), ch_us(n))
-      call compute_baseflow_modes(ch_u0, ch_uc, ch_us, wo, q, q0)
-      end subroutine channel_set
-c-----------------------------------------------------------------------
-      subroutine compute_baseflow_modes(u0, uc, us, wo, q, q0)
-c     Fourier components of the pulsating base flow, streamwise direction:
-c
-c        U(y,t) = u0 + uc cos(om t) + us sin(om t)
-c               = Q0/(2h) 3/2 (1 - xi**2) + Q0 Q/(2h) Re[ W(xi) exp(i om t) ]
-c
-c        W(xi) = ( cosh(sqrt(i) xi Wo)/cosh(sqrt(i) Wo) - 1 )
-c              / ( tanh(sqrt(i) Wo)/(sqrt(i) Wo) - 1 )
-c
-c        xi = y/h, h = 1 the half-width, Wo = h sqrt(om/nu)
-      use LightKrylov, only: dp
-      implicit none
-      include 'SIZE'
-      include 'GEOM'            ! YM1
-      real(dp), intent(out) :: u0(*)   ! mean
-      real(dp), intent(out) :: uc(*)   ! factor of cos(om t)
-      real(dp), intent(out) :: us(*)   ! factor of sin(om t)
-      real(dp), intent(in) :: wo       ! Womersley number
-      real(dp), intent(in) :: q        ! rel. amplitude of the oscillating part
-      real(dp), intent(in) :: q0       ! flow rate of the steady part
-      real(dp), parameter :: h = 1.0_dp
-      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
-      complex(dp) :: s, w
-      real(dp) :: xi, qosc
-      integer :: i, ntot
-      ntot = lx1*ly1*lz1*nelv
-      qosc = q0*q
-      s = sqrt(im)*wo
-      do i = 1, ntot
-         xi = ym1(i,1,1,1)/h
-         w  = (cosh(s*xi)/cosh(s) - 1.0_dp)/(tanh(s)/s - 1.0_dp)
-         u0(i) =  q0/(2.0_dp*h)*1.5_dp*(1.0_dp - xi**2)
-         uc(i) =  qosc/(2.0_dp*h)*real(w, dp)
-         us(i) = -qosc/(2.0_dp*h)*aimag(w)
-      end do
-      end subroutine compute_baseflow_modes
-c-----------------------------------------------------------------------
-      function channel_force(tf) result(f)
-c     body force that drives the flow
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp) :: f
-      real(dp), intent(in) :: tf
-      f = 2.0_dp/ch_re + real(ch_fhat, dp)*cos(ch_om*tf)
-     &                 - aimag(ch_fhat)*sin(ch_om*tf)
-      end function channel_force
-c-----------------------------------------------------------------------
-      subroutine channel_bf(tbf)
-c     base flow at time tbf -> vx, vy, vz
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      real(dp), intent(in) :: tbf
-      include 'SIZE'
-      include 'TOTAL'
-      real(dp) :: c, s
-      integer :: i, n
-      n = lx1*ly1*lz1*nelv
-      c = cos(ch_om*tbf); s = sin(ch_om*tbf)
-      do i = 1, n
-         vx(i,1,1,1) = ch_u0(i) + c*ch_uc(i) + s*ch_us(i)
-         vy(i,1,1,1) = 0.0_dp
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      end subroutine channel_bf
-c-----------------------------------------------------------------------
-      subroutine channel_wave(m)
-c     divergence-free field of wavenumber m, zero at the walls, -> vx, vy:
-c     streamfunction (1 - y**2)**2 cos(m x)/m
-      use LightKrylov, only: dp
-      use channel_flow
-      implicit none
-      integer, intent(in) :: m
-      include 'SIZE'
-      include 'TOTAL'
-      real(dp) :: x1, y1, rm
-      integer :: i, n
-      n = lx1*ly1*lz1*nelv
-      rm = real(m, dp)
-      do i = 1, n
-         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
-         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)*cos(rm*x1)/rm
-         vy(i,1,1,1) = (1.0_dp - y1**2)**2*sin(rm*x1)
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      end subroutine channel_wave
+      end
 c-----------------------------------------------------------------------
       subroutine userf (ix,iy,iz,ieg)
-c     the driving acts on the base flow only
-      use LightKrylov, only: dp
+c     body force of the base flow (channel_forcing); none on the perturbation
+      use channel_forcing
       implicit none
       include 'SIZE'
       include 'SOLN'            ! jp
       include 'TSTEP'           ! time
       include 'NEKUSE'
       integer ix,iy,iz,ieg
-      real(dp), external :: channel_force
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
       ffx = 0.0
       ffy = 0.0
       ffz = 0.0
-      if (jp.eq.0) ffx = channel_force(time)
+      if (jp.eq.0) ffx = ch_f0 + real(ch_fhat*exp(im*ch_om*time), dp)
       end
 c-----------------------------------------------------------------------
       subroutine userbc (ix,iy,iz,iside,ieg)

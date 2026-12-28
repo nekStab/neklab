@@ -115,12 +115,7 @@ c     ---- what this run uses, in the log
       call d%scal(1.0_dp/d%norm())
 
       ! ---- axioms, on the recorded orbit
-      dt = period/nst_period
-      call floq%init(bf, period,
-     &                      ptol             = ptol,
-     &                      p2v_factor       = p2v_factor,
-     &                      variable_dt      = .false.,
-     &                      recompute_dt     = .false.)
+      call attach_recorded(floq, BF_SNAPSHOT)
       call report('floquet_temp_linop.closure', floq%closure)
       call report('floquet_temp_linop.fluctuation', floq%fluctuation)
       ok = verify_linop_axioms(floq, bf,
@@ -156,15 +151,7 @@ c     ---- what this run uses, in the log
       call check_taylor('floquet_temp_linop.linearisation', orders, min_order)
 
       ! ---- Fourier orbit
-      dt = period/nst_period
-      call floq2%init(bf, period,
-     &                      ptol             = ptol,
-     &                      p2v_factor       = p2v_factor,
-     &                      variable_dt      = .false.,
-     &                      recompute_dt     = .false.,
-     &                      baseflow_mode    = BF_FOURIER,
-     &                      fourier_kmax     = fourier_kmax,
-     &                      fourier_tol      = 1.0e-14_dp)
+      call attach_recorded(floq2, BF_FOURIER)
       call floq2%matvec(d, y)
       call y%sub(Md)
       err = y%norm()/Md%norm()
@@ -209,12 +196,32 @@ c        the analytical orbit, at the dt of the others
          call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
          end subroutine attach_analytical
 
-         subroutine period_map(x, phi)
-c        one period of the nonlinear equations from x, with the constant dt
-c        and the tolerances of floq%init
+         subroutine attach_recorded(op, mode)
+c        the orbit from bf, integrated and recorded
+         type(floquet_temp_linop), intent(inout) :: op
+         integer, intent(in) :: mode
+         class(nek_trajectory), allocatable :: orbit
+         if (mode == BF_FOURIER) then
+            allocate(nek_fourier_trajectory :: orbit)
+         else
+            allocate(nek_snapshot_trajectory :: orbit)
+         end if
+         select type (orbit)
+         type is (nek_snapshot_trajectory)
+            call orbit%init(nscal=1)
+         type is (nek_fourier_trajectory)
+            call orbit%init(kmax=fourier_kmax, tol=1.0e-14_dp, nscal=1)
+         end select
+         call period_map(bf, traj=orbit)
+         call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
+         end subroutine attach_recorded
+
+         subroutine period_map(x, phi, traj)
+c        one period of the nonlinear equations from x, constant dt:
+c        the state at T -> phi, the orbit -> traj
          type(nek_dvector), intent(in) :: x
-         type(nek_dvector), intent(inout) :: phi
-         type(nek_snapshot_trajectory), allocatable :: traj
+         type(nek_dvector), optional, intent(inout) :: phi
+         class(nek_trajectory), optional, intent(inout) :: traj
          call vec2nek(vx, vy, vz, pr, t, x)
          dt = period/nst_period
          call setup_nonlinear_solver(endtime      = period,
@@ -223,12 +230,15 @@ c        and the tolerances of floq%init
      &                               ptol         = ptol,
      &                               vtol         = ptol*p2v_factor,
      &                               silent       = .true.)
-         allocate(traj)
-         call traj%init(stem='bf_period_map', nscal=1)
-         call traj%record_period(x, period, .false.)
-         call nek2vec(phi, vx, vy, vz, pr, t)
-         call traj%clear()
-         deallocate(traj)
+         time = 0.0_dp
+         if (present(traj)) call traj%begin(period, vx, vy, vz, t,
+     &                                      nsteps_estimate=nsteps)
+         do istep = 1, nsteps
+            call nek_advance()
+            if (present(traj)) call traj%record(dt, vx, vy, vz, t)
+         end do
+         if (present(traj)) call traj%finish(x)
+         if (present(phi)) call nek2vec(phi, vx, vy, vz, pr, t)
          end subroutine period_map
 
       end subroutine userchk

@@ -38,6 +38,7 @@ class Core_Linops_Floquet(ChannelCase):
    """floquet_linop. Pulsatile channel: recorded orbit, and its Fourier coefficients given."""
    folder = "core_linops_floquet"
    checks = [
+      "floquet_linop.orbit",
       *linop("floquet_linop.axioms"),
       "floquet_linop.linearisation",
       "floquet_linop.fourier",

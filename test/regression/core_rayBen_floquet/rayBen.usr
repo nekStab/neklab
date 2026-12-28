@@ -13,7 +13,7 @@ c     Parameters of Singh & Bajaj (ANZIAM J. 50 (2008) 231): eps = 10,
 c     omega = 20, Pr = 0.73. The exact multipliers are in the suite
 c     (suites/regression/rayben_floquet.py).
 c
-c     bf_mode: 0 snapshots, 1 Fourier (init), 2 analytical (attach).
+c     bf_mode: 0 snapshots, 1 Fourier (record_orbit), 2 analytical.
 c
 c     The modes are cos(m pi x/Lx) rolls: real and simple.
 c     No base velocity: constant dt, the one of the .par rounded to T/n.
@@ -112,10 +112,19 @@ c     -------------------------------------------------------------------
             end select
             call floq%attach(orbit)
          else
-            call floq%init(bf, period,
-     &                     baseflow_mode = bf_mode,
-     &                     fourier_kmax  = fourier_kmax,
-     &                     fourier_tol   = fourier_tol)
+            if (bf_mode == BF_FOURIER) then
+               allocate(nek_fourier_trajectory :: orbit)
+            else
+               allocate(nek_snapshot_trajectory :: orbit)
+            end if
+            select type (orbit)
+            type is (nek_snapshot_trajectory)
+               call orbit%init(nscal=1)
+            type is (nek_fourier_trajectory)
+               call orbit%init(kmax=fourier_kmax, tol=fourier_tol, nscal=1)
+            end select
+            call record_orbit(bf, orbit)
+            call floq%attach(orbit)
             call report('bf_closure', floq%closure)
          end if
          call report('nsteps', real(floq%orbit%get_nsteps(), dp))
@@ -151,7 +160,30 @@ c     -------------------------------------------------------------------
          call tests_completed()
       end if
       return
-      end
+
+      contains
+
+         subroutine record_orbit(x, traj)
+c        One period of the nonlinear equations from x, recorded. No base
+c        velocity, no CFL: constant dt, the one of the .par rounded to T/n.
+         type(nek_dvector), intent(in) :: x
+         class(nek_trajectory), intent(inout) :: traj
+         call vec2nek(vx, vy, vz, pr, t, x)
+         dt = period/ceiling(period/dt*(1.0_dp - 1.0e-12_dp))
+         call setup_nonlinear_solver(endtime           = period,
+     &                               solve_temperature = .true.,
+     &                               recompute_dt      = .false.,
+     &                               silent            = .true.)
+         time = 0.0_dp
+         call traj%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
+         do istep = 1, nsteps
+            call nek_advance()
+            call traj%record(dt, vx, vy, vz, t)
+         end do
+         call traj%finish(x)
+         end subroutine record_orbit
+
+      end subroutine userchk
 c-----------------------------------------------------------------------
       subroutine rayben_set(ra, eps, omega)
 c     parameters and temperature profiles; Pr = viscosity of the .par
