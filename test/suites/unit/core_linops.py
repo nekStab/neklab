@@ -35,7 +35,7 @@ class Core_Linops_ExptA_Temp(CavityCase):
 
 
 class Core_Linops_Floquet(ChannelCase):
-   """floquet_linop, nek_analytical_trajectory. Pulsatile channel."""
+   """floquet_linop. Pulsatile channel: recorded orbit, and its Fourier coefficients given."""
    folder = "core_linops_floquet"
    checks = [
       *linop("floquet_linop.axioms"),

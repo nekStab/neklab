@@ -27,7 +27,8 @@ c     harness looks for the settings above the first "contains".
       implicit none
       public
       real(dp) :: rb_buoy, rb_eps, rb_om         ! Ra Pr, amplitude, frequency
-      real(dp), allocatable :: rb_tcos(:), rb_tsin(:) ! T: cos and sin parts
+      real(dp), allocatable :: rb_t0(:)          ! T: steady part,
+      real(dp), allocatable :: rb_tcos(:), rb_tsin(:) ! cos and sin parts
       end module rayben_flow
 c-----------------------------------------------------------------------
       subroutine userchk
@@ -37,7 +38,6 @@ c-----------------------------------------------------------------------
       implicit none
       include 'SIZE'
       include 'TOTAL'
-      procedure(nek_baseflow_at) :: rayben_bf      ! base flow routine
 
       ! Linear operator, base flow over one period
       type(floquet_temp_linop), allocatable :: floq
@@ -97,10 +97,18 @@ c     -------------------------------------------------------------------
 
          ! Floquet operator
          if (bf_mode == 2) then
-            allocate(nek_analytical_trajectory :: orbit)
+            allocate(nek_fourier_trajectory :: orbit)
             select type (orbit)
-            type is (nek_analytical_trajectory)
-               call orbit%init(rayben_bf, period, scalars=[1])
+            type is (nek_fourier_trajectory)
+               call orbit%init(kmax=1, nscal=1)
+               call orbit%begin_series(period)
+               call rzero(vx, lx1*ly1*lz1*nelv)
+               call rzero(vy, lx1*ly1*lz1*nelv)
+               call rzero(vz, lx1*ly1*lz1*nelv)
+               call orbit%set_cos(0, vx, vy, vz, rb_t0)
+               call orbit%set_cos(1, vx, vy, vz, rb_tcos)
+               call orbit%set_sin(1, vx, vy, vz, rb_tsin)
+               call orbit%close_series()
             end select
             call floq%attach(orbit)
          else
@@ -160,19 +168,20 @@ c     parameters and temperature profiles; Pr = viscosity of the .par
       rb_eps = eps; rb_om = omega
       b = sqrt((0.0_dp, 1.0_dp)*omega)
       n = lx1*ly1*lz1*nelt
-      if (allocated(rb_tcos)) deallocate(rb_tcos, rb_tsin)
-      allocate(rb_tcos(n), rb_tsin(n))
+      if (allocated(rb_tcos)) deallocate(rb_t0, rb_tcos, rb_tsin)
+      allocate(rb_t0(n), rb_tcos(n), rb_tsin(n))
       do i = 1, n
          y1 = ym1(i,1,1,1)
 c        w'' = i omega w, w(0) = -1, w(1) = 1
          w  = (exp(-b*(1.0_dp - y1)) - exp(-b*y1))/(1.0_dp - exp(-b))
+         rb_t0(i)   = 1.0_dp - y1
          rb_tcos(i) = eps*real(w, dp)
          rb_tsin(i) = -eps*aimag(w)
       end do
       end subroutine rayben_set
 c-----------------------------------------------------------------------
       subroutine rayben_bf(tbf)
-c     conduction state at time tbf -> vx, vy, vz, t (nek_baseflow_at)
+c     conduction state at time tbf -> vx, vy, vz, t
       use LightKrylov, only: dp
       use rayben_flow
       implicit none

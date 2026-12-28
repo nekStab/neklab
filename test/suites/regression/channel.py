@@ -9,7 +9,7 @@ data file of the authors: Re = 10000, alpha1 = 2; Q-tilde = 2 Q1).
 
 The same case runs with the three base flows of floquet_linop:
    Snapshot, Fourier   one nonlinear period, recorded
-   Analytical          the formula, no nonlinear run
+   Analytical          its Fourier coefficients, no nonlinear run
 If all three are off, the linear operator is wrong; if only the first two are,
 the recording or the replay; if only Fourier is, the reconstruction.
 """

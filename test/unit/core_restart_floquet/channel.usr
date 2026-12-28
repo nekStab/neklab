@@ -51,7 +51,6 @@ c-----------------------------------------------------------------------
       implicit none
       include 'SIZE'
       include 'TOTAL'
-      procedure(nek_baseflow_at) :: channel_bf     ! base flow routine
 
 c     ---- Settings -----------------------------------------------------
       real(dp) :: womersley    = 25.0_dp
@@ -102,10 +101,18 @@ c        operator along the analytical orbit over nper periods
          type(floquet_linop), intent(inout) :: op
          integer, intent(in) :: nper
          class(nek_trajectory), allocatable :: orbit
-         allocate(nek_analytical_trajectory :: orbit)
+         allocate(nek_fourier_trajectory :: orbit)
          select type (orbit)
-         type is (nek_analytical_trajectory)
-            call orbit%init(channel_bf, nper*ch_period, nsteps=nper*nst_period)
+         type is (nek_fourier_trajectory)
+c           frequency of the flow: harmonic nper of nper periods
+            call orbit%init(kmax=nper)
+            call orbit%begin_series(nper*ch_period)
+            call rzero(vy, lx1*ly1*lz1*nelv)
+            call rzero(vz, lx1*ly1*lz1*nelv)
+            call orbit%set_cos(0, ch_u0, vy, vz, t)
+            call orbit%set_cos(nper, ch_uc, vy, vz, t)
+            call orbit%set_sin(nper, ch_us, vy, vz, t)
+            call orbit%close_series(nsteps=nper*nst_period)
          end select
          call op%attach(orbit, ptol=ptol, p2v_factor=p2v_factor)
          end subroutine attach_periods
@@ -113,7 +120,7 @@ c        operator along the analytical orbit over nper periods
       end subroutine userchk
 c-----------------------------------------------------------------------
       subroutine channel_set(re, wo, q)
-c     parameters and profiles; call it once the mesh is set up
+c     parameters and Fourier components; call it once the mesh is set up
       use LightKrylov, only: dp
       use channel_flow
       implicit none
@@ -121,30 +128,56 @@ c     parameters and profiles; call it once the mesh is set up
       include 'SIZE'
       include 'TOTAL'
       complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
-      complex(dp) :: s, den, w
-      real(dp) :: y1
-      integer :: i, n
+      real(dp), parameter :: q0 = 4.0_dp/3.0_dp ! centreline velocity 1
+      complex(dp) :: s
+      integer :: n
       ch_re = re; ch_wo = wo; ch_q = q
       ch_om = wo**2/re
       ch_period = 8.0_dp*atan(1.0_dp)/ch_om
-      s   = sqrt(im)*wo
-c     tanh and cosh written with decaying exponentials (large Wo)
-      den = (1.0_dp - exp(-2.0_dp*s))/(1.0_dp + exp(-2.0_dp*s))/s
-     &      - 1.0_dp
-      ch_fhat = -2.0_dp/3.0_dp*q*im*ch_om/den
+      s = sqrt(im)*wo
+      ch_fhat = -0.5_dp*q0*q*im*ch_om/(tanh(s)/s - 1.0_dp)
       n = lx1*ly1*lz1*nelv
       if (allocated(ch_u0)) deallocate(ch_u0, ch_uc, ch_us)
       allocate(ch_u0(n), ch_uc(n), ch_us(n))
-      do i = 1, n
-         y1 = ym1(i,1,1,1)
-         w  = (exp(s*(y1 - 1.0_dp)) + exp(-s*(y1 + 1.0_dp)))
-     &        /(1.0_dp + exp(-2.0_dp*s)) - 1.0_dp
-         w  = 2.0_dp/3.0_dp*q*w/den
-         ch_u0(i) = 1.0_dp - y1**2
-         ch_uc(i) = real(w, dp)
-         ch_us(i) = -aimag(w)
-      end do
+      call compute_baseflow_modes(ch_u0, ch_uc, ch_us, wo, q, q0)
       end subroutine channel_set
+c-----------------------------------------------------------------------
+      subroutine compute_baseflow_modes(u0, uc, us, wo, q, q0)
+c     Fourier components of the pulsating base flow, streamwise direction:
+c
+c        U(y,t) = u0 + uc cos(om t) + us sin(om t)
+c               = Q0/(2h) 3/2 (1 - xi**2) + Q0 Q/(2h) Re[ W(xi) exp(i om t) ]
+c
+c        W(xi) = ( cosh(sqrt(i) xi Wo)/cosh(sqrt(i) Wo) - 1 )
+c              / ( tanh(sqrt(i) Wo)/(sqrt(i) Wo) - 1 )
+c
+c        xi = y/h, h = 1 the half-width, Wo = h sqrt(om/nu)
+      use LightKrylov, only: dp
+      implicit none
+      include 'SIZE'
+      include 'GEOM'            ! YM1
+      real(dp), intent(out) :: u0(*)   ! mean
+      real(dp), intent(out) :: uc(*)   ! factor of cos(om t)
+      real(dp), intent(out) :: us(*)   ! factor of sin(om t)
+      real(dp), intent(in) :: wo       ! Womersley number
+      real(dp), intent(in) :: q        ! rel. amplitude of the oscillating part
+      real(dp), intent(in) :: q0       ! flow rate of the steady part
+      real(dp), parameter :: h = 1.0_dp
+      complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
+      complex(dp) :: s, w
+      real(dp) :: xi, qosc
+      integer :: i, ntot
+      ntot = lx1*ly1*lz1*nelv
+      qosc = q0*q
+      s = sqrt(im)*wo
+      do i = 1, ntot
+         xi = ym1(i,1,1,1)/h
+         w  = (cosh(s*xi)/cosh(s) - 1.0_dp)/(tanh(s)/s - 1.0_dp)
+         u0(i) =  q0/(2.0_dp*h)*1.5_dp*(1.0_dp - xi**2)
+         uc(i) =  qosc/(2.0_dp*h)*real(w, dp)
+         us(i) = -qosc/(2.0_dp*h)*aimag(w)
+      end do
+      end subroutine compute_baseflow_modes
 c-----------------------------------------------------------------------
       function channel_force(tf) result(f)
 c     body force that drives the flow
@@ -158,7 +191,7 @@ c     body force that drives the flow
       end function channel_force
 c-----------------------------------------------------------------------
       subroutine channel_bf(tbf)
-c     base flow at time tbf -> vx, vy, vz (interface nek_baseflow_at)
+c     base flow at time tbf -> vx, vy, vz
       use LightKrylov, only: dp
       use channel_flow
       implicit none
