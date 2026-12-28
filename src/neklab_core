@@ -11,7 +11,6 @@ neklab_trajectory.o
 base_trajectory.o
 snapshots_trajectory.o
 fourier_trajectory.o
-analytical_trajectory.o
 neklab_linops.o
 exponential_propagator.o
 exponential_propagator_temp.o

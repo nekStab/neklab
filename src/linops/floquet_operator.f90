@@ -7,8 +7,10 @@
       !!    call floq%init(bf, period, ...)   records the orbit from bf: one period
       !!                                      of the nonlinear equations, as
       !!                                      snapshots or a Fourier series
-      !!    call floq%attach(orbit, ...)      takes a ready trajectory: an analytical
-      !!                                      base flow, or an orbit recorded elsewhere
+      !!    call floq%attach(orbit, ...)      takes a ready trajectory: Fourier
+      !!                                      coefficients known analytically
+      !!                                      (set_cos, set_sin), or an orbit
+      !!                                      recorded elsewhere
       !!
       !! The time steps are those of the trajectory. The code is shared with the
       !! other Floquet operator: floquet_common.f90.

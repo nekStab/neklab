@@ -36,7 +36,7 @@
          character(len=*), parameter :: this_module = 'snapshots_trajectory'
          integer, parameter :: lbuf_min = 4
          integer, parameter :: cap_init = 64
-         integer, parameter :: file_magic = 20261217
+         integer, parameter :: file_magic = 20261228
 
       contains
 
@@ -44,12 +44,12 @@
       !     CONFIGURATION
       !====================================================================
 
-         module subroutine snap_init(self, scalars, mem_budget_mb, disk_max_gb, ignore_disk_limit,
+         module subroutine snap_init(self, nscal, mem_budget_mb, disk_max_gb, ignore_disk_limit,
      &                        scratch_dir, stem)
       !! Call once the mesh is set up.
             class(nek_snapshot_trajectory), intent(inout) :: self
-            integer, dimension(:), optional, intent(in) :: scalars
-      !! Scalar fields recorded with the velocity, e.g. [1] for temperature.
+            integer, optional, intent(in) :: nscal
+      !! Scalars recorded with the velocity: 0 (default) or 1 (temperature).
             real(dp), optional, intent(in) :: mem_budget_mb
       !! Memory budget per rank [MB], default bf_mem_budget_mb_default.
             real(dp), optional, intent(in) :: disk_max_gb
@@ -65,7 +65,7 @@
             character(len=256) :: msg
             real(dp), external :: glsum
 
-            call self%init_base('snapshots', scalars, mem_budget_mb)
+            call self%init_base('snapshots', nscal, mem_budget_mb)
             self%lbuf = max(lbuf_min, self%budget_states())
             self%disk_max_gb = optval(disk_max_gb, bf_disk_max_gb_default)
             self%ignore_disk_limit = optval(ignore_disk_limit, .false.)
@@ -78,7 +78,7 @@
             if (present(stem)) then
                if (len_trim(stem) > 0) self%stem = stem
             end if
-            self%ntot_glob = glsum(real(self%fields%nloc, dp), 1)
+            self%ntot_glob = glsum(real(self%nloc, dp), 1)
             self%spill_logged = .false.
 
             write (msg, '(A,I0,A,A,A)') '   chunk: ', self%lbuf, ' states; scratch: ',
@@ -148,10 +148,7 @@
             else
                cap = min(self%lbuf, cap_init)
             end if
-            if (allocated(self%buf)) then
-               if (size(self%buf, 1) /= self%fields%nloc .or. size(self%buf, 2) < cap) deallocate (self%buf)
-            end if
-            if (.not. allocated(self%buf)) allocate (self%buf(self%fields%nloc, cap))
+            call self%buf%alloc(self%nscal, 1, cap)
 
       ! Disk: decide before the run when the length is known.
             if (nsteps_est + 1 > self%lbuf) then
@@ -163,14 +160,12 @@
             end if
          end subroutine snap_rec_init
 
-         module subroutine snap_rec_sample(self, k, tk, state)
+         module subroutine snap_rec_sample(self, k, vx_, vy_, vz_, t_)
             class(nek_snapshot_trajectory), intent(inout) :: self
             integer, intent(in) :: k
-            real(dp), intent(in) :: tk
-            real(dp), dimension(:), intent(in) :: state
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
       ! internal
-            real(dp), allocatable :: tmp(:, :)
-            integer :: c, j, cap
+            integer :: c, j
             c = self%chunk_of(k)
             j = self%slot_of(k)
       ! A new chunk starts: the resident one is full, write it out.
@@ -179,13 +174,10 @@
                self%ichunk = c
                self%nres = 0
             end if
-            if (j > size(self%buf, 2)) then
-               cap = min(self%lbuf, max(2*size(self%buf, 2), j))
-               allocate (tmp(self%fields%nloc, cap))
-               if (self%nres > 0) tmp(:, 1:self%nres) = self%buf(:, 1:self%nres)
-               call move_alloc(tmp, self%buf)
+            if (j > self%buf%last()) then
+               call self%buf%resize(min(self%lbuf, max(2*self%buf%last(), j)), nkeep=self%nres)
             end if
-            self%buf(:, j) = state(1:self%fields%nloc)
+            call self%buf%put(j, vx_, vy_, vz_, t_)
             self%nres = j
             self%nchunk = c
          end subroutine snap_rec_sample
@@ -206,16 +198,20 @@
       !     REPLAY
       !====================================================================
 
-         module subroutine snap_state_at(self, k, tk, state)
+         module subroutine snap_get_state(self, k, vx_, vy_, vz_, t_)
             class(nek_snapshot_trajectory), intent(inout) :: self
             integer, intent(in) :: k
-            real(dp), intent(in) :: tk
-            real(dp), dimension(:), intent(out) :: state
+            real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            character(len=128) :: msg
             integer :: c
+            if (k < 1 .or. k > self%nstates) then
+               write (msg, '(A,I0,A,I0,A)') 'State ', k, ' outside [1, ', self%nstates, '].'
+               call nek_stop_error(msg, this_module, 'snap_get_state')
+            end if
             c = self%chunk_of(k)
             if (c /= self%ichunk) call read_chunk(self, c)
-            state(1:self%fields%nloc) = self%buf(:, self%slot_of(k))
-         end subroutine snap_state_at
+            call self%buf%get(self%slot_of(k), vx_, vy_, vz_, t_)
+         end subroutine snap_get_state
 
       !====================================================================
       !     HOUSEKEEPING
@@ -225,7 +221,7 @@
       !! Free the buffer and delete the scratch files.
             class(nek_snapshot_trajectory), intent(inout) :: self
             call delete_files(self)
-            if (allocated(self%buf)) deallocate (self%buf)
+            call self%buf%free()
             self%ichunk = 0
             self%nres = 0
             self%nchunk = 0
@@ -277,8 +273,9 @@
             open (newunit=iu, file=trim(fname), access='stream', form='unformatted',
      &            status='replace', action='write', iostat=ios)
             if (ios == 0) then
-               write (iu, iostat=ios) file_magic, self%fields%nloc, self%nres, self%ichunk
-               if (ios == 0) write (iu, iostat=ios) self%buf(:, 1:self%nres)
+               write (iu, iostat=ios) file_magic, self%nloc, self%nres, self%ichunk
+               if (ios == 0) write (iu, iostat=ios) self%buf%vxyz(:, :, 1:self%nres)
+               if (ios == 0 .and. self%nscal > 0) write (iu, iostat=ios) self%buf%t(:, :, 1:self%nres)
                close (iu)
             end if
             if (iglmax(abs(ios), 1) /= 0) then
@@ -320,10 +317,11 @@
             if (ios == 0) then
                read (iu, iostat=ios) magic, nloc, nres, cf
                if (ios == 0) then
-                  if (magic /= file_magic .or. nloc /= self%fields%nloc .or. cf /= c
-     &                .or. nres < 1 .or. nres > size(self%buf, 2)) ios = -99
+                  if (magic /= file_magic .or. nloc /= self%nloc .or. cf /= c
+     &                .or. nres < 1 .or. nres > self%buf%last()) ios = -99
                end if
-               if (ios == 0) read (iu, iostat=ios) self%buf(:, 1:nres)
+               if (ios == 0) read (iu, iostat=ios) self%buf%vxyz(:, :, 1:nres)
+               if (ios == 0 .and. self%nscal > 0) read (iu, iostat=ios) self%buf%t(:, :, 1:nres)
                close (iu)
             end if
             if (iglmax(abs(ios), 1) /= 0) then

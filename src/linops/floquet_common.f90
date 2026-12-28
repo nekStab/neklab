@@ -36,7 +36,7 @@
          module procedure floquet_record
          ! internal
          type(nek_dvector), allocatable :: xT
-         integer, allocatable :: scalars(:)
+         integer :: nscal
          character(len=128) :: msg
          real(dp) :: vmax
          integer :: n, nst
@@ -59,8 +59,7 @@
             call orbit%clear()
             deallocate(orbit)
          end if
-         allocate(scalars(merge(1, 0, if_temp)))
-         if (if_temp) scalars = 1
+         nscal = merge(1, 0, if_temp)
          select case (opts%baseflow_mode)
          case (BF_SNAPSHOT)
             call set_option('bf disk limit [GB]', opts%bf_disk_max_gb, bf_disk_max_gb_default, SRC_DEFAULT, this_module, caller, bf_disk_max_gb)
@@ -71,14 +70,14 @@
             call set_option('fourier_tol', opts%fourier_tol, bf_fourier_tol_default, SRC_DEFAULT, this_module, caller, fourier_tol)
             allocate(nek_fourier_trajectory :: orbit)
          case default
-            write(msg,'(A,I0,A)') 'Unknown baseflow_mode ', opts%baseflow_mode, ' (BF_SNAPSHOT or BF_FOURIER; analytical base flow: use attach).'
+            write(msg,'(A,I0,A)') 'Unknown baseflow_mode ', opts%baseflow_mode, ' (BF_SNAPSHOT or BF_FOURIER).'
             call nek_stop_error(msg, this_module, caller)
          end select
          select type (orbit)
          type is (nek_snapshot_trajectory)
-            call orbit%init(scalars=scalars, mem_budget_mb=opts%bf_mem_budget_mb, disk_max_gb=opts%bf_disk_max_gb, ignore_disk_limit=opts%bf_ignore_disk_limit)
+            call orbit%init(nscal=nscal, mem_budget_mb=opts%bf_mem_budget_mb, disk_max_gb=opts%bf_disk_max_gb, ignore_disk_limit=opts%bf_ignore_disk_limit)
          type is (nek_fourier_trajectory)
-            call orbit%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, scalars=scalars, mem_budget_mb=opts%bf_mem_budget_mb)
+            call orbit%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, nscal=nscal, mem_budget_mb=opts%bf_mem_budget_mb)
          end select
 
       ! Initial condition, and what sets dt.
@@ -129,8 +128,8 @@
          integer :: nrst
          if (.not. orbit%is_ready) call nek_stop_error('The trajectory holds no orbit.', this_module, caller)
          if (if_temp) then
-            if (.not. any(orbit%fields%scalars == 1)) then
-               msg = 'The trajectory has no temperature (scalars = [1] in its init).'
+            if (orbit%nscal < 1) then
+               msg = 'The trajectory has no temperature (nscal = 1 in its init).'
                call nek_stop_error(msg, this_module, caller)
             end if
          end if
@@ -154,7 +153,7 @@
 
       ! Setup Nek5000 for the perturbation solver.
          call orbit%replay_start()
-         call orbit%set_state(1)
+         call orbit%set_state(1, vx, vy, vz, t)
          call setup_replay(opts, tau, .false., if_temp)
          call orbit%replay_end()
          if (.not. optval(silent, .false.)) call nek_status(.true.)
@@ -195,7 +194,7 @@
                end if
 
       ! Set nek configuration, with the base flow of the first step.
-               call orbit%set_state(1)
+               call orbit%set_state(1, vx, vy, vz, t)
                call setup_replay(opts, tend, trans, if_temp)
 
       ! Set initial condition for the linearized solver.
@@ -241,7 +240,7 @@
             subroutine set_baseflow(n)
       !! Base flow and dt of replay step n (reversed for the adjoint).
                integer, intent(in) :: n
-               call orbit%set_state(n)
+               call orbit%set_state(n, vx, vy, vz, t)
                if (trans .and. if_temp) call gradm1(dTdx, dTdy, dTdz, t)
             end subroutine set_baseflow
          end procedure floquet_map

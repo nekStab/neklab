@@ -1,6 +1,6 @@
       submodule(neklab_trajectory) base_trajectory
-      !! Time grid, field set, abstract trajectory (recording, replay,
-      !! bookkeeping) and run_period. Declarations in neklab_trajectory.
+      !! Time grid, state buffer, abstract trajectory (recording, replay,
+      !! bookkeeping). Declarations in neklab_trajectory.
          use stdlib_optval, only: optval
          use neklab_nek_setup, only: nek_log_message, nek_log_information,
      &                               nek_log_warning, nek_log_debug, nek_stop_error
@@ -8,6 +8,9 @@
          include "SIZE"
          include "TOTAL"
          integer, parameter :: grid_init_size = 1024
+         integer, parameter :: lv = lx1*ly1*lz1*lelv
+         integer, parameter :: lp = lx2*ly2*lz2*lelv
+         integer, parameter :: lt = lx1*ly1*lz1*lelt
 
       contains
 
@@ -161,195 +164,181 @@
          end subroutine grid_write_file
 
       !====================================================================
-      !     FIELD SET
+      !     STATE BUFFER
       !====================================================================
 
-         module subroutine fs_init(self, scalars)
-      !! Velocity (ldim components) plus the scalar fields listed in scalars.
-      !! Call once the mesh is set up (nelv, nelfld).
-            class(nek_field_set), intent(inout) :: self
-            integer, dimension(:), optional, intent(in) :: scalars
-      ! internal
-            character(len=*), parameter :: this_procedure = 'fs_init'
-            character(len=128) :: msg
-            integer :: i, c, nxyz, nel, nscal
-            integer, external :: iglmax
+         module subroutine buf_alloc(self, nscal, lb, ub)
+      !! Room for the states lb .. ub, set to zero. Call once the mesh is set
+      !! up (nelv, nelt).
+            class(nek_state_buffer), intent(inout) :: self
+            integer, intent(in) :: nscal
+            integer, intent(in) :: lb, ub
+            call self%free()
+            self%ndim  = merge(3, 2, if3d)
+            self%nscal = nscal
+            self%nv    = lx1*ly1*lz1*nelv
+            self%nt    = lx1*ly1*lz1*nelt
+            allocate (self%vxyz(self%nv, self%ndim, lb:ub))
+            allocate (self%t(self%nt, self%nscal, lb:ub))
+            call self%zero()
+         end subroutine buf_alloc
 
-            nxyz = lx1*ly1*lz1
-            self%nvel = merge(3, 2, if3d)
-            nscal = 0
-            if (present(scalars)) nscal = size(scalars)
-            if (allocated(self%scalars)) deallocate (self%scalars)
-            allocate (self%scalars(nscal))
-            if (nscal > 0) self%scalars = scalars
-            do i = 1, nscal
-               if (self%scalars(i) < 1 .or. self%scalars(i) > ldimt) then
-                  write (msg, '(A,I0,A,I0,A)') 'Scalar field ', self%scalars(i),
-     &               ' outside [1, ldimt = ', ldimt, '].'
-                  call nek_stop_error(msg, this_module, this_procedure)
-               end if
-            end do
+         module subroutine buf_resize(self, ub, nkeep)
+      !! Change the last state to ub; the first nkeep states are kept, the
+      !! others are undefined.
+            class(nek_state_buffer), intent(inout) :: self
+            integer, intent(in) :: ub
+            integer, intent(in) :: nkeep
+            real(dp), allocatable :: v(:, :, :), s(:, :, :)
+            integer :: lb, l1
+            lb = lbound(self%vxyz, 3)
+            l1 = lb + nkeep - 1
+            allocate (v(self%nv, self%ndim, lb:ub))
+            v(:, :, lb:l1) = self%vxyz(:, :, lb:l1)
+            call move_alloc(v, self%vxyz)
+            allocate (s(self%nt, self%nscal, lb:ub))
+            s(:, :, lb:l1) = self%t(:, :, lb:l1)
+            call move_alloc(s, self%t)
+         end subroutine buf_resize
 
-            self%ncomp = self%nvel + nscal
-            if (allocated(self%lens)) deallocate (self%lens)
-            if (allocated(self%offs)) deallocate (self%offs)
-            allocate (self%lens(self%ncomp), self%offs(self%ncomp))
-            do c = 1, self%nvel
-               self%lens(c) = nxyz*nelv
-            end do
-            do i = 1, nscal
-      ! field ifield = i+1 lives on nelfld(i+1) elements (nelt for temperature)
-               nel = nelfld(self%scalars(i) + 1)
-               if (nel <= 0) nel = nelt
-               self%lens(self%nvel + i) = nxyz*nel
-            end do
-            self%offs(1) = 0
-            do c = 2, self%ncomp
-               self%offs(c) = self%offs(c - 1) + self%lens(c - 1)
-            end do
-            self%nloc = sum(self%lens)
-            self%nmax = iglmax(self%nloc, 1)
-         end subroutine fs_init
+         module subroutine buf_free(self)
+            class(nek_state_buffer), intent(inout) :: self
+            if (allocated(self%vxyz)) deallocate (self%vxyz)
+            if (allocated(self%t))    deallocate (self%t)
+         end subroutine buf_free
 
-         logical module function fs_is_set(self) result(yes)
-            class(nek_field_set), intent(in) :: self
-            yes = self%ncomp > 0
-         end function fs_is_set
+         logical module function buf_is_alloc(self) result(yes)
+            class(nek_state_buffer), intent(in) :: self
+            yes = allocated(self%vxyz)
+         end function buf_is_alloc
 
-         module subroutine fs_gather(self, state)
-      !! Nek arrays -> state.
-            class(nek_field_set), intent(in) :: self
-            real(dp), dimension(:), intent(out) :: state
-            integer :: c, i0, i1, ic
-            call check_state_size(self, size(state), 'fs_gather')
-            do c = 1, self%ncomp
-               i0 = self%offs(c) + 1
-               i1 = self%offs(c) + self%lens(c)
-               select case (c)
-               case (1)
-                  ! vx
-                  call copy(state(i0:i1), vx, self%lens(c))
-               case (2)
-                  ! vy
-                  call copy(state(i0:i1), vy, self%lens(c))
-               case (3:)
-                  if (c == 3 .and. self%nvel == 3) then
-                     ! vz ...
-                     call copy(state(i0:i1), vz, self%lens(c))
-                  else
-                     ! or the scalar fields
-                     ic = c - self%nvel
-                     call copy(state(i0:i1), t(1, 1, 1, 1, self%scalars(ic)), self%lens(c))
-                  end if
-               end select
-            end do
-         end subroutine fs_gather
+         integer module function buf_last(self) result(ub)
+      !! Index of the last state there is room for.
+            class(nek_state_buffer), intent(in) :: self
+            ub = ubound(self%vxyz, 3)
+         end function buf_last
 
-         module subroutine fs_scatter(self, state)
-      !! state -> Nek arrays.
-            class(nek_field_set), intent(in) :: self
-            real(dp), dimension(:), intent(in) :: state
-            integer :: c, i0, i1, ic
-            call check_state_size(self, size(state), 'fs_scatter')
-            do c = 1, self%ncomp
-               i0 = self%offs(c) + 1
-               i1 = self%offs(c) + self%lens(c)
-               select case (c)
-               case (1)
-                  ! vx
-                  call copy(vx, state(i0:i1), self%lens(c))
-               case (2)
-                  ! vy
-                  call copy(vy, state(i0:i1), self%lens(c))
-               case (3:)
-                  if (c == 3 .and. self%nvel == 3) then
-                     ! vz ...
-                     call copy(vz, state(i0:i1), self%lens(c))
-                  else
-                     ! or the scalar fields
-                     ic = c - self%nvel
-                     call copy(t(1, 1, 1, 1, self%scalars(ic)), state(i0:i1), self%lens(c))
-                  end if
-               end select
-            end do
-         end subroutine fs_scatter
-
-         real(dp) module function fs_energy(self, state) result(e)
-      !! Sum over the components of the mass-weighted <state, state>, all ranks.
-            class(nek_field_set), intent(in) :: self
-            real(dp), dimension(:), intent(in) :: state
-            real(dp), external :: glsc3
-            integer :: c, i0, i1
-            call check_state_size(self, size(state), 'fs_energy')
-            e = 0.0_dp
-            do c = 1, self%ncomp
-               i0 = self%offs(c) + 1
-               i1 = self%offs(c) + self%lens(c)
-               e = e + glsc3(state(i0:i1), bm1, state(i0:i1), self%lens(c))
-            end do
-         end function fs_energy
-
-         real(dp) module function fs_state_bytes(self) result(b)
-      !! Bytes of one state on the most loaded rank.
-            class(nek_field_set), intent(in) :: self
-            b = 8.0_dp*real(self%nmax, dp)
-         end function fs_state_bytes
-
-         module function fs_describe(self) result(str)
-      !! e.g. 'vx vy vz t(1)'
-            class(nek_field_set), intent(in) :: self
-            character(len=128) :: str
-            character(len=8) :: s
+         module subroutine buf_put(self, j, vx_, vy_, vz_, t_)
+      !! Fields -> state j.
+            class(nek_state_buffer), intent(inout) :: self
+            integer, intent(in) :: j
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             integer :: i
-            str = 'vx vy'
-            if (self%nvel == 3) str = trim(str)//' vz'
-            do i = 1, size(self%scalars)
-               write (s, '(A,I0,A)') 't(', self%scalars(i), ')'
-               str = trim(str)//' '//trim(s)
+            call copy(self%vxyz(1, 1, j), vx_, self%nv)
+            call copy(self%vxyz(1, 2, j), vy_, self%nv)
+            if (self%ndim == 3) call copy(self%vxyz(1, 3, j), vz_, self%nv)
+            do i = 1, self%nscal
+               call copy(self%t(1, i, j), t_(1 + (i - 1)*lt), self%nt)
             end do
-         end function fs_describe
+         end subroutine buf_put
 
-         subroutine check_state_size(fs, n, caller)
-            type(nek_field_set), intent(in) :: fs
-            integer, intent(in) :: n
-            character(len=*), intent(in) :: caller
-            character(len=128) :: msg
-            if (fs%ncomp == 0) call nek_stop_error('Field set not initialised.', this_module, caller)
-            if (n < fs%nloc) then
-               write (msg, '(A,I0,A,I0,A)') 'State array of length ', n, ' < ', fs%nloc, '.'
-               call nek_stop_error(msg, this_module, caller)
-            end if
-         end subroutine check_state_size
+         module subroutine buf_get(self, j, vx_, vy_, vz_, t_)
+      !! State j -> fields. vz_ (2D) and t_ (no scalars) are left as they are.
+            class(nek_state_buffer), intent(in) :: self
+            integer, intent(in) :: j
+            real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            integer :: i
+            call copy(vx_, self%vxyz(1, 1, j), self%nv)
+            call copy(vy_, self%vxyz(1, 2, j), self%nv)
+            if (self%ndim == 3) call copy(vz_, self%vxyz(1, 3, j), self%nv)
+            do i = 1, self%nscal
+               call copy(t_(1 + (i - 1)*lt), self%t(1, i, j), self%nt)
+            end do
+         end subroutine buf_get
+
+         module subroutine buf_zero(self)
+            class(nek_state_buffer), intent(inout) :: self
+            self%vxyz = 0.0_dp
+            self%t = 0.0_dp
+         end subroutine buf_zero
+
+         module subroutine buf_axpy(self, j, alpha, other, i)
+      !! State j of self = state j of self + alpha * state i of other.
+            class(nek_state_buffer), intent(inout) :: self
+            integer, intent(in) :: j
+            real(dp), intent(in) :: alpha
+            type(nek_state_buffer), intent(in) :: other
+            integer, intent(in) :: i
+            self%vxyz(:, :, j) = self%vxyz(:, :, j) + alpha*other%vxyz(:, :, i)
+            self%t(:, :, j)    = self%t(:, :, j)    + alpha*other%t(:, :, i)
+         end subroutine buf_axpy
+
+         real(dp) module function buf_energy(self, j, other, i) result(e)
+      !! <u, u>, mass-weighted, summed over the velocity components and the
+      !! scalars, all ranks. u = state j, minus state i of other if given.
+            class(nek_state_buffer), intent(in) :: self
+            integer, intent(in) :: j
+            type(nek_state_buffer), optional, intent(in) :: other
+            integer, optional, intent(in) :: i
+            real(dp) :: d, loc
+            real(dp), external :: glsum
+            integer :: c, l
+            logical :: diff
+            diff = present(other) .and. present(i)
+            loc = 0.0_dp
+            do c = 1, self%ndim
+               do l = 1, self%nv
+                  d = self%vxyz(l, c, j)
+                  if (diff) d = d - other%vxyz(l, c, i)
+                  loc = loc + bm1(l, 1, 1, 1)*d**2
+               end do
+            end do
+            do c = 1, self%nscal
+               do l = 1, self%nt
+                  d = self%t(l, c, j)
+                  if (diff) d = d - other%t(l, c, i)
+                  loc = loc + bm1(l, 1, 1, 1)*d**2
+               end do
+            end do
+            e = glsum(loc, 1)
+         end function buf_energy
+
+         module subroutine buf_outpost(self, j, prefix)
+      !! State j as a Nek field file (pressure zero).
+            class(nek_state_buffer), intent(in) :: self
+            integer, intent(in) :: j
+            character(len=3), intent(in) :: prefix
+            real(dp), allocatable :: wx(:), wy(:), wz(:), wp(:), wt(:, :)
+            allocate (wx(lv), wy(lv), wz(lv), wp(lp), wt(lt, ldimt))
+            wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
+            call self%get(j, wx, wy, wz, wt)
+            call outpost(wx, wy, wz, wp, wt, prefix)
+         end subroutine buf_outpost
 
       !====================================================================
       !     TRAJECTORY: CONFIGURATION
       !====================================================================
 
-         module subroutine traj_init_base(self, label, scalars, mem_budget_mb)
-      !! Set up the field set and the budget. Called by the init of an
+         module subroutine traj_init_base(self, label, nscal, mem_budget_mb)
+      !! Set up the size of a state and the budget. Called by the init of an
       !! extension, once the mesh is set up. Clears any earlier recording.
             class(nek_trajectory), intent(inout) :: self
             character(len=*), intent(in) :: label
-            integer, dimension(:), optional, intent(in) :: scalars
+            integer, optional, intent(in) :: nscal
             real(dp), optional, intent(in) :: mem_budget_mb
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_init_base'
             character(len=256) :: msg
+            integer, external :: iglmax
 
             call self%clear()
             self%label = label
-            call self%fields%init(scalars)
+            self%nscal = optval(nscal, 0)
+            if (self%nscal < 0 .or. self%nscal > ldimt) then
+               write (msg, '(A,I0,A,I0,A)') 'nscal = ', self%nscal, ' outside [0, ldimt = ', ldimt, '].'
+               call nek_stop_error(msg, this_module, this_procedure)
+            end if
+            self%nloc = lx1*ly1*lz1*(merge(3, 2, if3d)*nelv + self%nscal*nelt)
+            self%nmax = iglmax(self%nloc, 1)
             self%mem_budget_mb = optval(mem_budget_mb, bf_mem_budget_mb_default)
             if (self%mem_budget_mb <= 0.0_dp) then
                msg = 'The memory budget must be positive.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            if (allocated(self%work)) deallocate (self%work)
-            allocate (self%work(self%fields%nloc))
 
-            msg = trim(self%label)//': fields '//trim(self%fields%describe())//'.'
+            msg = trim(self%label)//': fields '//trim(self%describe())//'.'
             call nek_log_message(msg, this_module, this_procedure)
-            write (msg, '(A,F10.3,A,F10.1,A,I0,A)') '   one state: ', self%fields%state_bytes()/1024.0_dp**2,
+            write (msg, '(A,F10.3,A,F10.1,A,I0,A)') '   one state: ', self%state_bytes()/1024.0_dp**2,
      &         ' MB per rank (largest), budget ', self%mem_budget_mb, ' MB = ',
      &         self%budget_states(), ' states.'
             call nek_log_message(msg, this_module, this_procedure)
@@ -360,26 +349,47 @@
             class(nek_trajectory), intent(in) :: self
             real(dp) :: b
             n = 0
-            b = self%fields%state_bytes()
+            b = self%state_bytes()
             if (b <= 0.0_dp) return
             n = int(min(self%mem_budget_mb*1024.0_dp**2/b, real(huge(1), dp)))
          end function traj_budget_states
+
+         real(dp) module function traj_state_bytes(self) result(b)
+      !! Bytes of one state on the most loaded rank.
+            class(nek_trajectory), intent(in) :: self
+            b = 8.0_dp*real(self%nmax, dp)
+         end function traj_state_bytes
+
+         module function traj_describe(self) result(str)
+      !! e.g. 'vx vy vz t(1)'
+            class(nek_trajectory), intent(in) :: self
+            character(len=128) :: str
+            character(len=8) :: s
+            integer :: i
+            str = 'vx vy'
+            if (if3d) str = trim(str)//' vz'
+            do i = 1, self%nscal
+               write (s, '(A,I0,A)') 't(', i, ')'
+               str = trim(str)//' '//trim(s)
+            end do
+         end function traj_describe
 
       !====================================================================
       !     TRAJECTORY: RECORDING
       !====================================================================
 
-         module subroutine traj_begin(self, period, nsteps_estimate)
-      !! Start a recording over the horizon period. nsteps_estimate: expected
-      !! number of steps if known (fixed dt), otherwise an estimate or 0.
-      !! Any earlier recording is dropped.
+         module subroutine traj_begin(self, period, vx_, vy_, vz_, t_, nsteps_estimate)
+      !! Start a recording over the horizon period with the state u(0).
+      !! nsteps_estimate: expected number of steps if known (fixed dt),
+      !! otherwise an estimate or 0. Any earlier recording is dropped.
             class(nek_trajectory), intent(inout) :: self
             real(dp), intent(in) :: period
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             integer, optional, intent(in) :: nsteps_estimate
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_begin'
             character(len=256) :: msg
-            if (.not. self%fields%is_set()) then
+            if (self%nmax < 1) then
                msg = 'Trajectory used before its init.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
@@ -398,55 +408,39 @@
             self%is_ready = .false.
             if (allocated(self%x_tag)) deallocate (self%x_tag)
             call self%grid%reset()
-            self%nstates = 0
             self%period = period
-            self%pending = .false.
             call self%rec_init(max(0, optval(nsteps_estimate, 0)))
+            call self%rec_sample(1, vx_, vy_, vz_, t_)
+            self%nstates = 1
             self%recording = .true.
          end subroutine traj_begin
 
-         module subroutine traj_record_fields(self)
-      !! Record the state entering the next step. Call just before the step.
-            class(nek_trajectory), intent(inout) :: self
-      ! internal
-            character(len=*), parameter :: this_procedure = 'traj_record_fields'
-            character(len=256) :: msg
-            if (.not. self%recording) then
-               msg = 'record_fields outside a recording.'
-               call nek_stop_error(msg, this_module, this_procedure)
-            end if
-            if (self%pending) then
-               msg = 'record_fields twice without record_dt.'
-               call nek_stop_error(msg, this_module, this_procedure)
-            end if
-            call self%fields%gather(self%work)
-            call self%rec_sample(self%nstates + 1, self%grid%duration(), self%work)
-            self%nstates = self%nstates + 1
-            self%pending = .true.
-         end subroutine traj_record_fields
-
-         module subroutine traj_record_dt(self, count_stats)
-      !! Record the step the step just took (Nek's dt). Call just after it.
+         module subroutine traj_record(self, dtk, vx_, vy_, vz_, t_, count_stats)
+      !! Record a step: its size dtk and the state after it. Call just after
+      !! the step (with Nek: dtk = dt, which nek_advance sets).
       !! count_stats = .false. for steps not sized by the CFL (landing).
             class(nek_trajectory), intent(inout) :: self
+            real(dp), intent(in) :: dtk
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             logical, optional, intent(in) :: count_stats
       ! internal
-            character(len=*), parameter :: this_procedure = 'traj_record_dt'
+            character(len=*), parameter :: this_procedure = 'traj_record'
             character(len=256) :: msg
-            if (.not. self%pending) then
-               msg = 'record_dt without record_fields.'
+            if (.not. self%recording) then
+               msg = 'record outside a recording: call begin first.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            call self%grid%push(dt, count_stats)
-            self%pending = .false.
-         end subroutine traj_record_dt
+            call self%grid%push(dtk, count_stats)
+            call self%rec_sample(self%nstates + 1, vx_, vy_, vz_, t_)
+            self%nstates = self%nstates + 1
+         end subroutine traj_record
 
          module subroutine traj_finish(self, x0, strict)
-      !! Close the recording: record the final state u(T) as state N+1, check
-      !! sum(dt) = T (strict, default: stop on a mismatch), let the storage
-      !! finish and tag the recording with the state it started from.
+      !! Close the recording: check sum(dt) = T (strict, default: stop on a
+      !! mismatch) and let the storage finish. x0 is the state the recording
+      !! started from, for matches(); without it matches() is .false.
             class(nek_trajectory), intent(inout) :: self
-            class(abstract_vector_rdp), intent(in) :: x0
+            class(abstract_vector_rdp), optional, intent(in) :: x0
             logical, optional, intent(in) :: strict
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_finish'
@@ -455,21 +449,14 @@
                msg = 'finish outside a recording.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            if (self%pending) then 
-               msg = 'finish between record_fields and record_dt.'
+            if (self%grid%n < 1) then
+               msg = 'No step recorded.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            if (self%grid%n < 1 .or. self%nstates /= self%grid%n) then
-               msg = 'No complete step recorded.'
-               call nek_stop_error(msg, this_module, this_procedure)
-            end if
-            call self%fields%gather(self%work)
-            call self%rec_sample(self%nstates + 1, self%grid%duration(), self%work)
-            self%nstates = self%nstates + 1
             call self%grid%close(self%period, strict)
             call self%rec_close()
             if (allocated(self%x_tag)) deallocate (self%x_tag)
-            allocate (self%x_tag, source=x0)
+            if (present(x0)) allocate (self%x_tag, source=x0)
             self%recording = .false.
             self%is_ready = .true.
             write (msg, '(A,A,I0,A,ES15.8)') trim(self%label), ': recorded ', self%grid%n,
@@ -507,23 +494,21 @@
             call self%replay_hook(self%reversed)
          end subroutine traj_replay_start
 
-         module subroutine traj_set_state(self, n)
-      !! Base flow and forced time step of replay step n (n > N wraps around).
+         module subroutine traj_set_state(self, n, vx_, vy_, vz_, t_)
+      !! Base flow of replay step n (n > N wraps around) into the fields given,
+      !! and its time step into param(12). For a state alone: get_state.
             class(nek_trajectory), intent(inout) :: self
             integer, intent(in) :: n
+            real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_set_state'
             character(len=256) :: msg
-            integer :: m, k
             if (.not. self%replaying) then
                msg = 'set_state outside a replay.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            m = self%step_of(n)
-            k = self%state_of(n)
-            call self%state_at(k, self%grid%get_t(k - 1), self%work)
-            call self%fields%scatter(self%work)
-            param(12) = -abs(self%grid%get_dt(m))
+            call self%get_state(self%state_of(n), vx_, vy_, vz_, t_)
+            param(12) = -abs(self%grid%get_dt(self%step_of(n)))
          end subroutine traj_set_state
 
          module subroutine traj_replay_end(self)
@@ -645,7 +630,6 @@
             if (allocated(self%grid%dts)) call self%grid%reset()
             self%nstates = 0
             self%recording = .false.
-            self%pending = .false.
             self%is_ready = .false.
          end subroutine traj_clear
 
@@ -654,7 +638,7 @@
             class(nek_trajectory), intent(in) :: self
             character(len=*), parameter :: this_procedure = 'traj_summary'
             character(len=256) :: msg
-            msg = trim(self%label)//': '//trim(self%fields%describe())
+            msg = trim(self%label)//': '//trim(self%describe())
             call nek_log_message(msg, this_module, this_procedure)
             if (.not. self%is_ready) then
                call nek_log_message('   nothing recorded', this_module, this_procedure)
@@ -701,11 +685,10 @@
 
             time = 0.0_dp
             if (.not. variable_dt) then
-               call self%begin(period, nsteps_estimate=nsteps)
+               call self%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
                do istep = 1, nsteps
-                  call self%record_fields()
                   call nek_advance()
-                  call self%record_dt()
+                  call self%record(dt, vx, vy, vz, t)
                end do
             else
                nland = optval(n_land, bf_n_land_default)
@@ -713,16 +696,15 @@
                if (nland < 1 .or. fland <= 0.0_dp) then
                   call nek_stop_error('n_land >= 1 and land_factor > 0 required.', this_module, this_procedure)
                end if
-               call self%begin(period, nsteps_estimate=ceiling(period/dt) + nland)
+               call self%begin(period, vx, vy, vz, t, nsteps_estimate=ceiling(period/dt) + nland)
                istep = 0; iland = 0
                landing = .false.
                do while (iland < nland)
                   istep = istep + 1
                   if (.not. landing) call self%check_landing(dtland, landing, time, period, nland, fland)
                   if (landing) param(12) = -dtland
-                  call self%record_fields()
                   call nek_advance()
-                  call self%record_dt(count_stats=.not. landing)
+                  call self%record(dt, vx, vy, vz, t, count_stats=.not. landing)
                   if (landing) iland = iland + 1
                end do
             end if
@@ -732,43 +714,41 @@
          real(dp) module function traj_fluctuation(self, nsamples) result(fluct)
       !! How much the base flow changes over the period: max |u(t) - u(0)| /
       !! max |u(t)| over nsamples times [16], the larger of the velocity and
-      !! each scalar. 0 for a steady base flow. Overwrites nothing in Nek for
-      !! recorded trajectories; the analytical one leaves its last state.
+      !! each scalar. 0 for a steady base flow. Leaves the Nek fields alone.
             class(nek_trajectory), intent(inout) :: self
             integer, optional, intent(in) :: nsamples
       ! internal
             character(len=*), parameter :: this_procedure = 'traj_fluctuation'
-            real(dp), allocatable :: u0(:), u(:)
+            type(nek_state_buffer) :: u
+      !! State 0: u(0), state 1: u(t).
+            real(dp), allocatable :: wx(:), wy(:), wz(:), wt(:, :)
             real(dp), allocatable :: du2(:), u2(:)
-            real(dp) :: a, b
-            integer :: ns, i, k, c, g, ng, i0, i1
+            integer :: ns, i, g
             real(dp), external :: glsum
             if (.not. self%is_ready) call nek_stop_error('No trajectory.', this_module, this_procedure)
-      ! group 1: velocity, groups 2..: the scalars
-            ng = 1 + size(self%fields%scalars)
-            allocate (u0(self%fields%nloc), u(self%fields%nloc), du2(ng), u2(ng))
+      ! group 0: velocity, groups 1..: the scalars
+            allocate (du2(0:self%nscal), u2(0:self%nscal))
+            allocate (wx(lv), wy(lv), wz(lv), wt(lt, ldimt))
+            call u%alloc(self%nscal, 0, 1)
             du2 = 0.0_dp; u2 = 0.0_dp
             ns = min(optval(nsamples, 16), self%grid%n)
-            call self%state_at(1, 0.0_dp, u0)
+            call self%get_state(1, wx, wy, wz, wt)
+            call u%put(0, wx, wy, wz, wt)
             do i = 0, ns - 1
-               k = 1 + (i*self%grid%n)/ns
-               call self%state_at(k, self%grid%get_t(k - 1), u)
-               do g = 1, ng
-                  a = 0.0_dp; b = 0.0_dp
-                  do c = merge(1, self%fields%nvel + g - 1, g == 1), merge(self%fields%nvel, self%fields%nvel + g - 1, g == 1)
-                     i0 = self%fields%offs(c) + 1
-                     i1 = self%fields%offs(c) + self%fields%lens(c)
-                     a = a + sum((u(i0:i1) - u0(i0:i1))**2)
-                     b = b + sum(u(i0:i1)**2)
-                  end do
-                  du2(g) = max(du2(g), glsum(a, 1))
-                  u2(g)  = max(u2(g),  glsum(b, 1))
+               call self%get_state(1 + (i*self%grid%n)/ns, wx, wy, wz, wt)
+               call u%put(1, wx, wy, wz, wt)
+               du2(0) = max(du2(0), glsum(sum((u%vxyz(:, :, 1) - u%vxyz(:, :, 0))**2), 1))
+               u2(0)  = max(u2(0),  glsum(sum(u%vxyz(:, :, 1)**2), 1))
+               do g = 1, self%nscal
+                  du2(g) = max(du2(g), glsum(sum((u%t(:, g, 1) - u%t(:, g, 0))**2), 1))
+                  u2(g)  = max(u2(g),  glsum(sum(u%t(:, g, 1)**2), 1))
                end do
             end do
             fluct = 0.0_dp
-            do g = 1, ng
+            do g = 0, self%nscal
                if (u2(g) > 0.0_dp) fluct = max(fluct, sqrt(du2(g)/u2(g)))
             end do
+            call u%free()
          end function traj_fluctuation
 
       end submodule base_trajectory

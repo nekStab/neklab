@@ -32,12 +32,27 @@
       !! differ by about the error of the quadratic rule, an upper estimate of
       !! the error of the coefficients (reported as quad_err).
       !!
-      !! MEMORY: 2 (kmax+1) states for the coefficients, plus 11 states while
+      !! COEFFICIENTS GIVEN. A base flow whose Fourier fields are known is not
+      !! recorded, its coefficients are set:
+      !!
+      !!    call orbit%init(kmax=1)                     ! nscal=1 with temperature
+      !!    call orbit%begin_series(period)             ! all coefficients zero
+      !!    call orbit%set_cos(0, ux, uy, uz, t)        ! a_0, the mean
+      !!    call orbit%set_cos(1, ux, uy, uz, t)        ! a_1
+      !!    call orbit%set_sin(1, ux, uy, uz, t)        ! b_1
+      !!    call orbit%close_series(cfl_limit=0.4_dp)   ! time steps
+      !!
+      !! For a complex amplitude, Re( c exp(i k w t) ): a_k = Re(c), b_k = -Im(c).
+      !! No end jumps, no truncation. k counts from the period given: a flow of
+      !! period T followed over 2 T has its first harmonic in k = 2. The flow
+      !! must solve the equations of the case: this is not checked.
+      !!
+      !! MEMORY: 2 (kmax+1) states for the coefficients, plus 13 states while
       !! sampling. init stops if that exceeds the memory budget.
          use stdlib_optval, only: optval
          use neklab_nek_setup, only: nek_log_message, nek_log_information,
      &                               nek_log_warning, nek_log_debug, nek_stop_error,
-     &                               set_fldindex
+     &                               set_fldindex, neklab_cfl
          implicit none
          include "SIZE"
          include "TOTAL"
@@ -47,10 +62,12 @@
       !! Samples kept while sampling: i-4 .. i.
          integer, parameter :: nstart = 5
       !! First samples kept for u'(0).
-         integer, parameter :: nextra = nwin + nstart + 1
-      !! States besides the coefficients: window, first samples, scratch.
+         integer, parameter :: nextra = nwin + nstart + 3
+      !! States besides the coefficients: window, first samples, jumps, scratch.
          real(dp), parameter :: ppw_min = 8.0_dp
       !! Warn below this many steps per period of the highest kept harmonic.
+         integer, parameter :: ncfl = 64
+      !! Times per period at which close_series evaluates the CFL.
          integer, parameter :: ngl = 8
          real(dp), parameter :: glx(ngl) = [ -0.9602898564975363_dp, -0.7966664774136267_dp,
      &               -0.5255324099163290_dp, -0.1834346424956498_dp,  0.1834346424956498_dp,
@@ -58,9 +75,6 @@
          real(dp), parameter :: glw(ngl) = [  0.1012285362903763_dp,  0.2223810344533745_dp,
      &                0.3137066458778873_dp,  0.3626837833783620_dp,  0.3626837833783620_dp,
      &                0.3137066458778873_dp,  0.2223810344533745_dp,  0.1012285362903763_dp ]
-         integer, parameter :: lv = lx1*ly1*lz1*lelv
-         integer, parameter :: lp = lx2*ly2*lz2*lelv
-         integer, parameter :: lt = lx1*ly1*lz1*lelt
 
       contains
 
@@ -68,15 +82,15 @@
       !     CONFIGURATION
       !====================================================================
 
-         module subroutine fourier_init(self, kmax, tol, scalars, mem_budget_mb, verbose)
+         module subroutine fourier_init(self, kmax, tol, nscal, mem_budget_mb, verbose)
       !! Call once the mesh is set up.
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, optional, intent(in) :: kmax
       !! Harmonics accumulated, default bf_fourier_kmax_default.
             real(dp), optional, intent(in) :: tol
       !! Relative truncation error (energy), default bf_fourier_tol_default.
-            integer, dimension(:), optional, intent(in) :: scalars
-      !! Scalar fields recorded with the velocity, e.g. [1] for temperature.
+            integer, optional, intent(in) :: nscal
+      !! Scalars recorded with the velocity: 0 (default) or 1 (temperature).
             real(dp), optional, intent(in) :: mem_budget_mb
             logical, optional, intent(in) :: verbose
       !! Log the energy of every harmonic.
@@ -85,7 +99,7 @@
             character(len=256) :: msg
             integer :: need
 
-            call self%init_base('fourier', scalars, mem_budget_mb)
+            call self%init_base('fourier', nscal, mem_budget_mb)
             self%kmax = optval(kmax, bf_fourier_kmax_default)
             self%tol = optval(tol, bf_fourier_tol_default)
             self%verbose = optval(verbose, .false.)
@@ -112,53 +126,59 @@
          module subroutine fourier_rec_init(self, nsteps_est)
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, intent(in) :: nsteps_est
-            integer :: nloc, km
-            nloc = self%fields%nloc
-            km = self%kmax
-            if (nloc < 1) call nek_stop_error('Fourier storage used before its init.',
+            integer :: km
+            if (self%nloc < 1) call nek_stop_error('Fourier storage used before its init.',
      &         this_module, 'fourier_rec_init')
-            call free_series(self)
-            allocate (self%a(nloc, 0:km), self%b(nloc, 0:km))
-            allocate (self%win(nloc, 0:nwin - 1), self%ustart(nloc, 0:nstart - 1), self%scr(nloc))
+            call alloc_series(self)
+            km = self%kmax
+            call self%win%alloc(self%nscal, 0, nwin - 1)
+            call self%ustart%alloc(self%nscal, 0, nstart - 1)
             allocate (self%wc(0:km, 0:nwin - 1), self%ws(0:km, 0:nwin - 1))
             allocate (self%ra(0:km), self%rb(0:km), self%qa(0:km), self%qb(0:km))
             allocate (self%probe(0:max(64, nsteps_est + 1)))
-            self%a = 0.0_dp; self%b = 0.0_dp
             self%wc = 0.0_dp; self%ws = 0.0_dp
             self%ra = 0.0_dp; self%rb = 0.0_dp; self%qa = 0.0_dp; self%qb = 0.0_dp
             self%nlast = -1
-            self%nk = -1
-            self%omega = twopi/self%period
          end subroutine fourier_rec_init
 
-         module subroutine fourier_rec_sample(self, k, tk, state)
+         subroutine alloc_series(self)
+      !! Zero coefficients for the period of the trajectory. Drops any earlier
+      !! series.
+            class(nek_fourier_trajectory), intent(inout) :: self
+            call free_series(self)
+            call self%a%alloc(self%nscal, 0, self%kmax)
+            call self%b%alloc(self%nscal, 0, self%kmax)
+            call self%scr%alloc(self%nscal, 1, 1)
+            self%has_jump = .false.
+            self%nk = -1
+            self%omega = twopi/self%period
+         end subroutine alloc_series
+
+         module subroutine fourier_rec_sample(self, k, vx_, vy_, vz_, t_)
       !! Sample i = k-1 at t_i: process the interval that now has its stencil,
       !! retire the sample no interval needs any more.
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, intent(in) :: k
-            real(dp), intent(in) :: tk
-            real(dp), dimension(:), intent(in) :: state
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
       ! internal
             real(dp), allocatable :: tmp(:)
-            integer :: i, slot, nloc
-            nloc = self%fields%nloc
+            integer :: i, slot
             i = k - 1
             if (i /= self%nlast + 1) call nek_stop_error('Samples out of order.',
      &         this_module, 'fourier_rec_sample')
             slot = mod(i, nwin)
-            self%win(:, slot) = state(1:nloc)
+            call self%win%put(slot, vx_, vy_, vz_, t_)
             self%wc(:, slot) = 0.0_dp
             self%ws(:, slot) = 0.0_dp
             self%nlast = i
-            if (i < nstart) self%ustart(:, i) = state(1:nloc)
+            if (i < nstart) call self%ustart%put(i, vx_, vy_, vz_, t_)
       ! scalar probe for the quadrature error
             if (i > ubound(self%probe, 1)) then
                allocate (tmp(0:2*ubound(self%probe, 1)))
                tmp(0:ubound(self%probe, 1)) = self%probe
                call move_alloc(tmp, self%probe)
             end if
-            self%scr = state(1:nloc) - self%ustart(:, 0)
-            self%probe(i) = self%fields%energy(self%scr)
+            self%probe(i) = self%win%energy(slot, self%ustart, 0)
       ! intervals: j = 0, 1 on stencil 0..3 when sample 3 arrives; then j = i-2
       ! on stencil i-3..i. Sample i-4 is then no longer needed.
             if (i == 3) then
@@ -176,9 +196,8 @@
       ! internal
             character(len=*), parameter :: this_procedure = 'fourier_rec_close'
             character(len=256) :: msg
-            real(dp), allocatable :: tmp(:, :)
             real(dp), dimension(nstart) :: tn, dw0, dwn
-            real(dp) :: tt, fac, efluc, tail, e0, dtmax
+            real(dp) :: tt, fac, efluc, tail, e0
             integer :: nn, i, k, kcap, l
 
             nn = self%nlast
@@ -197,17 +216,22 @@
       ! ---- normalise: a_0 = mean, a_k, b_k = (2/T) integral
             do k = 0, self%kmax
                fac = merge(1.0_dp, 2.0_dp, k == 0)/tt
-               self%a(:, k) = fac*self%a(:, k)
-               self%b(:, k) = fac*self%b(:, k)
+               self%a%vxyz(:, :, k) = fac*self%a%vxyz(:, :, k)
+               self%a%t(:, :, k)    = fac*self%a%t(:, :, k)
+               self%b%vxyz(:, :, k) = fac*self%b%vxyz(:, :, k)
+               self%b%t(:, :, k)    = fac*self%b%t(:, :, k)
                self%ra(k) = fac*self%ra(k); self%rb(k) = fac*self%rb(k)
                self%qa(k) = fac*self%qa(k); self%qb(k) = fac*self%qb(k)
             end do
-            self%b(:, 0) = 0.0_dp; self%rb(0) = 0.0_dp; self%qb(0) = 0.0_dp
+            self%b%vxyz(:, :, 0) = 0.0_dp; self%b%t(:, :, 0) = 0.0_dp
+            self%rb(0) = 0.0_dp; self%qb(0) = 0.0_dp
 
       ! ---- end jumps: r = u(T) - u(0), d = u'(T) - u'(0), one-sided quartic on
       !      samples 0..4 and N-4..N (the window still holds the latter)
-            allocate (self%drift(self%fields%nloc), self%slope(self%fields%nloc))
-            self%drift = self%win(:, mod(nn, nwin)) - self%ustart(:, 0)
+            call self%jump%alloc(self%nscal, 1, 2)
+            self%has_jump = .true.
+            call self%jump%axpy(1,  1.0_dp, self%win, mod(nn, nwin))
+            call self%jump%axpy(1, -1.0_dp, self%ustart, 0)
             do l = 1, nstart
                tn(l) = self%grid%get_t(l - 1)
             end do
@@ -216,24 +240,21 @@
                tn(l) = self%grid%get_t(nn - nstart + l)
             end do
             call lagrange_derivative_weights(tn, tn(nstart), dwn)
-            self%slope = 0.0_dp
             do l = 1, nstart
-               self%slope = self%slope + dwn(l)*self%win(:, mod(nn - nstart + l, nwin))
-     &                                 - dw0(l)*self%ustart(:, l - 1)
+               call self%jump%axpy(2,  dwn(l), self%win, mod(nn - nstart + l, nwin))
+               call self%jump%axpy(2, -dw0(l), self%ustart, l - 1)
             end do
 
       ! ---- coefficients of v = u - (t/T) r - q d
             do k = 0, self%kmax
-               self%a(:, k) = self%a(:, k) - self%ra(k)*self%drift - self%qa(k)*self%slope
-               self%b(:, k) = self%b(:, k) - self%rb(k)*self%drift - self%qb(k)*self%slope
+               call self%a%axpy(k, -self%ra(k), self%jump, 1)
+               call self%a%axpy(k, -self%qa(k), self%jump, 2)
+               call self%b%axpy(k, -self%rb(k), self%jump, 1)
+               call self%b%axpy(k, -self%qb(k), self%jump, 2)
             end do
 
       ! ---- energy per harmonic and truncation
-            allocate (self%energy(0:self%kmax))
-            do k = 0, self%kmax
-               self%energy(k) = self%fields%energy(self%a(:, k))
-               if (k > 0) self%energy(k) = 0.5_dp*(self%energy(k) + self%fields%energy(self%b(:, k)))
-            end do
+            call series_energy(self)
             kcap = min(self%kmax, nn/2)
             efluc = sum(self%energy(1:self%kmax))
             if (efluc <= epsilon(1.0_dp)*max(self%energy(0), tiny(1.0_dp))) then
@@ -265,14 +286,7 @@
             end if
 
       ! ---- resolution and quadrature error
-            dtmax = maxval(self%grid%dts(1:nn))
-            self%ppw = huge(1.0_dp)
-            if (self%nk > 0) self%ppw = twopi/(self%nk*self%omega*dtmax)
-            if (self%nk > 0 .and. self%ppw < ppw_min) then
-               write (msg, '(A,I0,A,F6.2,A)') 'Harmonic ', self%nk, ' is resolved by only ', self%ppw,
-     &            ' steps per period at the largest dt.'
-               call nek_log_warning(msg, this_module, this_procedure)
-            end if
+            call check_resolution(self, this_procedure)
             self%quad_err = probe_error(self, nn, max(kcap, 1))
 
       ! ---- log
@@ -285,55 +299,206 @@
             end if
             write (msg, '(A,I0,A,I0,A,ES9.2,A,ES9.2,A,ES9.2)') 'Kept ', self%nk, ' of ', self%kmax,
      &         ' harmonics: truncation ', self%err_est, ', quadrature ', self%quad_err,
-     &         ', jump |r|^2/E_0 ', self%fields%energy(self%drift)/max(self%energy(0), tiny(1.0_dp))
+     &         ', jump |r|^2/E_0 ', self%jump%energy(1)/max(self%energy(0), tiny(1.0_dp))
             call nek_log_information(msg, this_module, this_procedure)
 
       ! ---- free the sampling storage and the harmonics not kept
-            deallocate (self%win, self%wc, self%ws, self%ustart, self%probe)
+            call self%win%free()
+            call self%ustart%free()
+            deallocate (self%wc, self%ws, self%probe)
             if (self%nk < self%kmax) then
-               allocate (tmp(self%fields%nloc, 0:self%nk)); tmp = self%a(:, 0:self%nk)
-               call move_alloc(tmp, self%a)
-               allocate (tmp(self%fields%nloc, 0:self%nk)); tmp = self%b(:, 0:self%nk)
-               call move_alloc(tmp, self%b)
+               call self%a%resize(self%nk, nkeep=self%nk + 1)
+               call self%b%resize(self%nk, nkeep=self%nk + 1)
             end if
          end subroutine fourier_rec_close
+
+         subroutine series_energy(self)
+      !! E_0 = <a_0, a_0>, E_k = (<a_k, a_k> + <b_k, b_k>)/2, k = 1 .. kmax.
+            type(nek_fourier_trajectory), intent(inout) :: self
+            integer :: k
+            if (allocated(self%energy)) deallocate (self%energy)
+            allocate (self%energy(0:self%kmax))
+            self%energy(0) = self%a%energy(0)
+            do k = 1, self%kmax
+               self%energy(k) = 0.5_dp*(self%a%energy(k) + self%b%energy(k))
+            end do
+         end subroutine series_energy
+
+         subroutine check_resolution(self, caller)
+      !! Steps per period of the highest harmonic, at the largest dt.
+            type(nek_fourier_trajectory), intent(inout) :: self
+            character(len=*), intent(in) :: caller
+            character(len=256) :: msg
+            self%ppw = huge(1.0_dp)
+            if (self%nk < 1) return
+            self%ppw = twopi/(self%nk*self%omega*maxval(self%grid%dts(1:self%grid%n)))
+            if (self%ppw < ppw_min) then
+               write (msg, '(A,I0,A,F6.2,A)') 'Harmonic ', self%nk, ' is resolved by only ', self%ppw,
+     &            ' steps per period at the largest dt.'
+               call nek_log_warning(msg, this_module, caller)
+            end if
+         end subroutine check_resolution
+
+      !====================================================================
+      !     COEFFICIENTS GIVEN
+      !====================================================================
+
+         module subroutine fourier_begin_series(self, period)
+      !! Start a series whose coefficients are given: all zero, k = 0 .. kmax,
+      !! base frequency 2 pi/period. Any earlier trajectory is dropped.
+            class(nek_fourier_trajectory), intent(inout) :: self
+            real(dp), intent(in) :: period
+            character(len=*), parameter :: this_procedure = 'fourier_begin_series'
+            if (self%nloc < 1) call nek_stop_error('Fourier storage used before its init.', this_module, this_procedure)
+            if (self%replaying) call nek_stop_error('Not during a replay.', this_module, this_procedure)
+            if (period <= 0.0_dp) call nek_stop_error('The period must be positive.', this_module, this_procedure)
+            call self%clear()
+            self%period = period
+            call alloc_series(self)
+            self%in_series = .true.
+         end subroutine fourier_begin_series
+
+         module subroutine fourier_set_cos(self, k, vx_, vy_, vz_, t_)
+      !! a_k: the factor of cos(k w t); k = 0: the mean. vz_ is not read in 2D,
+      !! t_ not without scalars.
+            class(nek_fourier_trajectory), intent(inout) :: self
+            integer, intent(in) :: k
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
+            call check_mode(self, k, 0, 'fourier_set_cos')
+            call self%a%put(k, vx_, vy_, vz_, t_)
+         end subroutine fourier_set_cos
+
+         module subroutine fourier_set_sin(self, k, vx_, vy_, vz_, t_)
+      !! b_k: the factor of sin(k w t), k >= 1.
+            class(nek_fourier_trajectory), intent(inout) :: self
+            integer, intent(in) :: k
+            real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
+            call check_mode(self, k, 1, 'fourier_set_sin')
+            call self%b%put(k, vx_, vy_, vz_, t_)
+         end subroutine fourier_set_sin
+
+         subroutine check_mode(self, k, kmin, caller)
+            type(nek_fourier_trajectory), intent(in) :: self
+            integer, intent(in) :: k, kmin
+            character(len=*), intent(in) :: caller
+            character(len=128) :: msg
+            if (.not. self%in_series) call nek_stop_error('Call begin_series first.', this_module, caller)
+            if (k < kmin .or. k > self%kmax) then
+               write (msg, '(A,I0,A,I0,A,I0,A)') 'Harmonic ', k, ' outside [', kmin, ', kmax = ', self%kmax, '].'
+               call nek_stop_error(msg, this_module, caller)
+            end if
+         end subroutine check_mode
+
+         module subroutine fourier_close_series(self, nsteps, dt_bf, cfl_limit)
+      !! Set the time steps and make the series ready for replay. The time step
+      !! is constant and divides the period. In this order:
+      !!    nsteps      steps per period
+      !!    dt_bf       rounded down to a divisor of the period
+      !!    cfl_limit   from the largest CFL over the period [param(26)]; without
+      !!                base velocity the current dt (.par), rounded as dt_bf
+      !!
+      !! Overwrites vx, vy, vz (and t with a scalar).
+            class(nek_fourier_trajectory), intent(inout) :: self
+            integer, optional, intent(in) :: nsteps
+            real(dp), optional, intent(in) :: dt_bf
+            real(dp), optional, intent(in) :: cfl_limit
+      ! internal
+            character(len=*), parameter :: this_procedure = 'fourier_close_series'
+            character(len=256) :: msg
+            real(dp) :: rate, cfl
+            integer :: i, n
+
+            if (.not. self%in_series) call nek_stop_error('Call begin_series first.', this_module, this_procedure)
+            self%nk = self%kmax
+
+      ! largest CFL per unit dt over the period
+            rate = 0.0_dp
+            do i = 0, ncfl - 1
+               call self%reconstruct(self%period*real(i, dp)/real(ncfl, dp), vx, vy, vz, t)
+               call neklab_cfl(cfl, 1.0_dp)
+               rate = max(rate, cfl)
+            end do
+
+      ! steps per period
+            if (present(nsteps)) then
+               n = nsteps
+            else if (present(dt_bf)) then
+               n = steps_of(dt_bf)
+            else if (rate > 0.0_dp) then
+               n = steps_of(optval(cfl_limit, param(26))/rate)
+            else
+               n = steps_of(dt)
+            end if
+            if (n < 1) call nek_stop_error('At least one step per period is needed.', this_module, this_procedure)
+
+      ! time grid: what a recording would have left
+            call self%grid%reset()
+            do i = 1, n
+               call self%grid%push(self%period/real(n, dp))
+            end do
+            call self%grid%close(self%period)
+            self%nstates = n + 1
+
+      ! nothing truncated, no quadrature
+            call series_energy(self)
+            self%err_est = 0.0_dp
+            self%quad_err = 0.0_dp
+            call check_resolution(self, this_procedure)
+            self%in_series = .false.
+            self%is_ready = .true.
+
+            write (msg, '(A,I0,A,I0,A,ES15.8,A,F8.4)') 'Series given: harmonics 0 .. ', self%nk, ', ', n,
+     &         ' steps per period, dt = ', self%grid%get_dt(1), ', largest CFL = ', rate*self%grid%get_dt(1)
+            call nek_log_message(msg, this_module, this_procedure)
+
+         contains
+
+            integer function steps_of(dtmax) result(ns)
+      !! Smallest number of equal steps not larger than dtmax.
+               real(dp), intent(in) :: dtmax
+               if (dtmax <= 0.0_dp) call nek_stop_error('No positive time step: pass nsteps or dt_bf, or set '//
+     &            'dt in the .par.', this_module, this_procedure)
+               ns = ceiling(self%period/dtmax*(1.0_dp - 1.0e-12_dp))
+            end function steps_of
+         end subroutine fourier_close_series
 
       !====================================================================
       !     REPLAY
       !====================================================================
 
-         module subroutine fourier_state_at(self, k, tk, state)
+         module subroutine fourier_get_state(self, k, vx_, vy_, vz_, t_)
             class(nek_fourier_trajectory), intent(inout) :: self
             integer, intent(in) :: k
-            real(dp), intent(in) :: tk
-            real(dp), dimension(:), intent(out) :: state
-            call self%reconstruct(tk, state)
-         end subroutine fourier_state_at
+            real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            call self%reconstruct(self%grid%get_t(k - 1), vx_, vy_, vz_, t_)
+         end subroutine fourier_get_state
 
-         module subroutine fourier_reconstruct(self, tr, state)
+         module subroutine fourier_reconstruct(self, tr, vx_, vy_, vz_, t_)
       !! u(tr) from the series (any tr: v is periodic, the jump terms are not).
-            class(nek_fourier_trajectory), intent(in) :: self
+            class(nek_fourier_trajectory), intent(inout) :: self
             real(dp), intent(in) :: tr
-            real(dp), dimension(:), intent(out) :: state
+            real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
       ! internal
             character(len=*), parameter :: this_procedure = 'fourier_reconstruct'
             character(len=128) :: msg
-            real(dp) :: ramp, q, c, s, tt
-            integer :: k, n
+            real(dp) :: tt
+            integer :: k
             if (self%nk < 0) then
                msg = 'No Fourier series: nothing recorded.'
                call nek_stop_error(msg, this_module, this_procedure)
             end if
-            n = self%fields%nloc
-            tt = self%period
-            ramp = tr/tt
-            q = tr*(tr - tt)/(2.0_dp*tt)
-            state(1:n) = self%a(:, 0) + ramp*self%drift + q*self%slope
+            self%scr%vxyz(:, :, 1) = self%a%vxyz(:, :, 0)
+            self%scr%t(:, :, 1)    = self%a%t(:, :, 0)
+            if (self%has_jump) then
+               tt = self%period
+               call self%scr%axpy(1, tr/tt, self%jump, 1)
+               call self%scr%axpy(1, tr*(tr - tt)/(2.0_dp*tt), self%jump, 2)
+            end if
             do k = 1, self%nk
-               c = cos(k*self%omega*tr)
-               s = sin(k*self%omega*tr)
-               state(1:n) = state(1:n) + c*self%a(:, k) + s*self%b(:, k)
+               call self%scr%axpy(1, cos(k*self%omega*tr), self%a, k)
+               call self%scr%axpy(1, sin(k*self%omega*tr), self%b, k)
             end do
+            call self%scr%get(1, vx_, vy_, vz_, t_)
          end subroutine fourier_reconstruct
 
       !====================================================================
@@ -348,24 +513,25 @@
          end subroutine fourier_release
 
          subroutine free_series(self)
-            type(nek_fourier_trajectory), intent(inout) :: self
-            if (allocated(self%a))      deallocate (self%a)
-            if (allocated(self%b))      deallocate (self%b)
-            if (allocated(self%drift))  deallocate (self%drift)
-            if (allocated(self%slope))  deallocate (self%slope)
+            class(nek_fourier_trajectory), intent(inout) :: self
+            call self%a%free()
+            call self%b%free()
+            call self%jump%free()
+            call self%scr%free()
+            call self%win%free()
+            call self%ustart%free()
+            self%has_jump = .false.
+            self%in_series = .false.
             if (allocated(self%energy)) deallocate (self%energy)
-            if (allocated(self%win))    deallocate (self%win)
             if (allocated(self%wc))     deallocate (self%wc)
             if (allocated(self%ws))     deallocate (self%ws)
-            if (allocated(self%ustart)) deallocate (self%ustart)
-            if (allocated(self%scr))    deallocate (self%scr)
             if (allocated(self%ra))     deallocate (self%ra, self%rb, self%qa, self%qb)
             if (allocated(self%probe))  deallocate (self%probe)
          end subroutine free_series
 
          module subroutine fourier_outpost(self, prefix)
       !! Field files <p>c<case>0.f* (a_0, a_1, ..., a_nk), <p>s (b_1 .. b_nk),
-      !! <p>d (r), <p>l (d), with p = the first two characters of prefix; the
+      !! <p>d (r), <p>l (d) (r, d: recorded series only), with p = the first two characters of prefix; the
       !! header <prefix>_fourier.txt and the time grid <prefix>_dt.txt.
             class(nek_fourier_trajectory), intent(inout) :: self
             character(len=*), intent(in) :: prefix
@@ -384,22 +550,30 @@
             pfc = p2//'c'; pfs = p2//'s'; pfd = p2//'d'; pfl = p2//'l'
             call set_fldindex(pfc, 1, delete_old=.true.)
             call set_fldindex(pfs, 1, delete_old=.true.)
-            call set_fldindex(pfd, 1, delete_old=.true.)
-            call set_fldindex(pfl, 1, delete_old=.true.)
+            if (self%has_jump) then
+               call set_fldindex(pfd, 1, delete_old=.true.)
+               call set_fldindex(pfl, 1, delete_old=.true.)
+            end if
             msg = 'Outposting the Fourier base flow.'
             call nek_log_message(msg, this_module, this_procedure)
-            call outpost_state(self%fields, self%a(:, 0), pfc)
+            call self%a%outpost(0, pfc)
             do k = 1, self%nk
-               call outpost_state(self%fields, self%a(:, k), pfc)
-               call outpost_state(self%fields, self%b(:, k), pfs)
+               call self%a%outpost(k, pfc)
+               call self%b%outpost(k, pfs)
             end do
-            call outpost_state(self%fields, self%drift, pfd)
-            call outpost_state(self%fields, self%slope, pfl)
+            if (self%has_jump) then
+               call self%jump%outpost(1, pfd)
+               call self%jump%outpost(2, pfl)
+            end if
             call self%grid%write_file(trim(prefix)//'_dt.txt')
             if (nid == 0) then
                open (newunit=iunit, file=trim(prefix)//'_fourier.txt', status='replace', action='write')
-               write (iunit, '(A)') '# Fourier base flow: '//trim(self%fields%describe())
-               write (iunit, '(A)') '# files: '//pfc//' a_0..a_nk, '//pfs//' b_1..b_nk, '//pfd//' r, '//pfl//' d'
+               write (iunit, '(A)') '# Fourier base flow: '//trim(self%describe())
+               if (self%has_jump) then
+                  write (iunit, '(A)') '# files: '//pfc//' a_0..a_nk, '//pfs//' b_1..b_nk, '//pfd//' r, '//pfl//' d'
+               else
+                  write (iunit, '(A)') '# files: '//pfc//' a_0..a_nk, '//pfs//' b_1..b_nk'
+               end if
                write (iunit, '(A,ES24.16)') 'period   ', self%period
                write (iunit, '(A,I0)') 'nsteps   ', self%grid%n
                write (iunit, '(A,L1)') 'uniform  ', self%grid%is_uniform()
@@ -413,41 +587,6 @@
                close (iunit)
             end if
          end subroutine fourier_outpost
-
-         subroutine outpost_state(fs, state, pfx)
-      !! One state as a Nek field file (pressure zero).
-            type(nek_field_set), intent(in) :: fs
-            real(dp), dimension(:), intent(in) :: state
-            character(len=3), intent(in) :: pfx
-            real(dp), allocatable :: wx(:), wy(:), wz(:), wp(:), wt(:, :)
-            integer :: c, i0, i1, ic
-            allocate (wx(lv), wy(lv), wz(lv))
-            allocate (wp(lp), wt(lt, ldimt))
-            wx = 0.0_dp; wy = 0.0_dp; wz = 0.0_dp; wp = 0.0_dp; wt = 0.0_dp
-            do c = 1, fs%ncomp
-               i0 = fs%offs(c) + 1
-               i1 = fs%offs(c) + fs%lens(c)
-               select case (c)
-               case (1)
-                  ! vx
-                  wx(1:fs%lens(c)) = state(i0:i1)
-               case (2)
-                  ! vy
-                  wy(1:fs%lens(c)) = state(i0:i1)
-               case (3:)
-                  if (c == 3 .and. fs%nvel == 3) then
-                     ! vz ...
-                     wz(1:fs%lens(c)) = state(i0:i1)
-                  else
-                     ! or the scalar fields
-                     ic = c - fs%nvel
-                     wt(1:fs%lens(c), fs%scalars(ic)) = state(i0:i1)
-                  end if
-               end select
-            end do
-            ! pressure is zero, but is needed for outpost
-            call outpost(wx, wy, wz, wp, wt, pfx)
-         end subroutine outpost_state
 
       !====================================================================
       !     QUADRATURE
@@ -485,8 +624,8 @@
             rti = ti/tt
             qti = ti*(ti - tt)/(2.0_dp*tt)
             do k = 0, self%kmax
-               self%a(:, k) = self%a(:, k) + self%wc(k, slot)*self%win(:, slot)
-               if (k > 0) self%b(:, k) = self%b(:, k) + self%ws(k, slot)*self%win(:, slot)
+               call self%a%axpy(k, self%wc(k, slot), self%win, slot)
+               if (k > 0) call self%b%axpy(k, self%ws(k, slot), self%win, slot)
                self%ra(k) = self%ra(k) + self%wc(k, slot)*rti
                self%rb(k) = self%rb(k) + self%ws(k, slot)*rti
                self%qa(k) = self%qa(k) + self%wc(k, slot)*qti

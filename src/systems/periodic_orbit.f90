@@ -88,7 +88,7 @@
          module procedure nonlinear_map_UPO
          character(len=*), parameter :: this_procedure = 'nonlinear_map_UPO'
          character(len=128) :: msg
-         real(dp) :: ptol, vtol
+         real(dp) :: ptol, vtol, dtland
          integer :: nest, iland
          logical :: landing, rec
          if (.not. self%opts%is_set) call nek_stop_error('System used uninitialized.', this_module, this_procedure)
@@ -121,26 +121,24 @@
                time = 0.0_dp
                istep = 0; iland = 0
                landing = .false.
-               call jac%bf%begin(vec_in%T, nsteps_estimate=nest)
+               call jac%bf%begin(vec_in%T, vx, vy, vz, t, nsteps_estimate=nest)
                
       ! Integrate one period and record
                do while (lastep == 0 .and. time < vec_in%T)
                   istep = istep + 1
                   if (.not. landing .and. istep > 2) then
                      ! adapt dt to land on T
-                     call jac%bf%check_landing(dt, landing, time, vec_in%T, 
+                     call jac%bf%check_landing(dtland, landing, time, vec_in%T, 
      &                                         self%opts%n_land, self%opts%land_factor)
+                     dt = dtland
                      param(12) = -dt
                   end if
 
-                  ! record fields
-                  call jac%bf%record_fields()
-                  
                   ! step
                   call nek_advance()
 
-                  ! record consumed time step
-                  call jac%bf%record_dt(count_stats=.not. landing)
+                  ! record the step and the state after it
+                  call jac%bf%record(dt, vx, vy, vz, t, count_stats=.not. landing)
 
                   if (landing) then
                      iland = iland + 1
@@ -218,7 +216,7 @@
                allocate(vec_rst); call vec_rst%init()
                do irst = 1, nrst
                   istep = self%bf%get_nsteps() + irst
-                  call self%bf%set_state(istep)                ! <- this is the main difference!
+                  call self%bf%set_state(istep, vx, vy, vz, t)                ! <- this is the main difference!
                   call nek_advance()
                   call nek2vec(vec_rst, vxp, vyp, vzp, prp, tp)
                   call vec_out%save_rst(vec_rst, irst)
@@ -290,7 +288,7 @@
       ! Base flow of the first step: sizes the solver setup (CFL). The time
       ! steps themselves are forced by set_state at every step.
                call self%bf%replay_start(reverse=trans)
-               call self%bf%set_state(1)
+               call self%bf%set_state(1, vx, vy, vz, t)
                call setup_linear_solver(solve_baseflow = .false.,
      &                                  transpose      = trans,
      &                                  variable_dt    = .true.,
@@ -304,7 +302,7 @@
       ! Integrate the linearised equations along the recorded trajectory.
                time = 0.0_dp
                do istep = 1, nst
-                  call self%bf%set_state(istep)
+                  call self%bf%set_state(istep, vx, vy, vz, t)
                   call nek_advance()
                   ! Set restart fields if present.
                   if (istep <= nrst) call self%get_rst(vec_in, istep)
@@ -347,17 +345,13 @@
          !! velocity when it is solved.
             class(nek_upo_jacobian), intent(inout) :: jac
             type(nek_system_settings), intent(in) :: opts
-            integer, allocatable :: scalars(:)
+            integer :: nscal
             if (allocated(jac%bf)) then
                if (jac%bf_stamp == opts%bf_stamp) return
                call jac%bf%clear()
                deallocate(jac%bf)
             end if
-            if (ifheat) then
-               scalars = [1]
-            else
-               allocate(scalars(0))
-            end if
+            nscal = merge(1, 0, ifheat)
             select case (opts%baseflow_mode)
             case (BF_FOURIER)
                allocate(nek_fourier_trajectory :: jac%bf)
@@ -366,10 +360,10 @@
             end select
             select type (bf => jac%bf)
             type is (nek_fourier_trajectory)
-               call bf%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, scalars=scalars,
+               call bf%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, nscal=nscal,
      &                      mem_budget_mb=opts%bf_mem_budget_mb, verbose=opts%verbose)
             type is (nek_snapshot_trajectory)
-               call bf%init(scalars=scalars, mem_budget_mb=opts%bf_mem_budget_mb,
+               call bf%init(nscal=nscal, mem_budget_mb=opts%bf_mem_budget_mb,
      &                      disk_max_gb=opts%bf_disk_max_gb, ignore_disk_limit=opts%bf_ignore_disk_limit)
             end select
             jac%bf_stamp = opts%bf_stamp

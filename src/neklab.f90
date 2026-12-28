@@ -82,8 +82,7 @@
       ! Periodic orbit computations
          public :: BF_SNAPSHOT, BF_FOURIER
          public :: nek_trajectory, nek_snapshot_trajectory, nek_fourier_trajectory
-         public :: nek_analytical_trajectory, nek_baseflow_at
-         public :: nek_time_grid, nek_field_set
+         public :: nek_time_grid, nek_state_buffer
          
       ! Stability analysis exports.
          public :: linear_stability_analysis_fixed_point

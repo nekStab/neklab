@@ -8,32 +8,37 @@
       !! left to the extensions of the abstract type nek_trajectory:
       !!
       !!    nek_snapshot_trajectory   every state, in memory and spilled to disk
-      !!    nek_fourier_trajectory    a truncated Fourier series of the states
-      !!    nek_analytical_trajectory a routine that returns the state at time t
-      !!                              (nothing is recorded: init replaces it)
+      !!    nek_fourier_trajectory    a truncated Fourier series of the states;
+      !!                              the coefficients can also be given
+      !!                              directly (set_cos, set_sin)
       !!
       !! The three types of this module:
       !!
       !!    nek_time_grid     the time steps dt_1 .. dt_N and the times t_0 .. t_N
-      !!    nek_field_set     which Nek arrays make up a base-flow state
+      !!    nek_state_buffer  a set of states: vxyz(:,:,j) and t(:,:,j)
       !!    nek_trajectory    abstract: recording, replay, bookkeeping
       !!
+      !! The fields are always arguments (vx, vy, vz, t): the Nek arrays, or
+      !! others of the same shape. Pressure is not stored: the linearised solver
+      !! does not read it.
+      !!
       !!--------------------------------------------------------------------
-      !! RECORDING (nonlinear run)
+      !! RECORDING
       !!--------------------------------------------------------------------
       !!
-      !!    call traj%begin(period, nsteps_est)
-      !!    do                                   ! N steps
-      !!       call traj%before_step()           ! state ENTERING the step
+      !!    call traj%begin(period, vx, vy, vz, t)       ! the state u(0)
+      !!    do                                           ! N steps
       !!       call nek_advance()
-      !!       call traj%after_step()            ! dt the step consumed
+      !!       call traj%record(dt, vx, vy, vz, t)       ! state after the step, its dt
       !!    end do
-      !!    call traj%finish(x0)                 ! final state u(T), checks sum(dt) = T
+      !!    call traj%finish(x0)                         ! checks sum(dt) = T
       !!
-      !! Recording is split around the step because Nek sets dt inside
-      !! nek_advance (settime -> setdt): read before the step, dt is the value of
-      !! the PREVIOUS step. States are numbered k = 1 .. N+1, state k = u(t_{k-1});
-      !! state N+1 = u(T) is recorded by finish.
+      !! Record AFTER the step: Nek sets dt inside nek_advance, before the step
+      !! it still has the previous value. States are numbered k = 1 .. N+1,
+      !! state k = u(t_{k-1}).
+      !!
+      !! A base flow known at any time is recorded in the same way, with the
+      !! routine that computes it instead of nek_advance.
       !!
       !!--------------------------------------------------------------------
       !! REPLAY (linearised runs)
@@ -41,7 +46,7 @@
       !!
       !!    call traj%replay_start(reverse)
       !!    do n = 1, traj%get_nsteps()
-      !!       call traj%set_state(n)              ! base flow + forced dt of step n
+      !!       call traj%set_state(n, vx, vy, vz, t)   ! base flow + forced dt of step n
       !!       call nek_advance()
       !!    end do
       !!    call traj%replay_end()               ! restores param(12)
@@ -63,6 +68,9 @@
       !! The base-flow lag levels (vxlag, tlag) are not set: the linearised
       !! solver does not read them.
       !!
+      !! get_state(k, ...) only reads state k. It needs no replay and changes
+      !! nothing else in Nek.
+      !!
       !!--------------------------------------------------------------------
       !! LAYOUT
       !!--------------------------------------------------------------------
@@ -70,10 +78,9 @@
       !! This module holds the declarations only: constants, types and the
       !! interfaces of their procedures. The code is in the submodules
       !!
-      !!    base_trajectory      time grid, field set, abstract trajectory
+      !!    base_trajectory      time grid, state buffer, abstract trajectory
       !!    snapshot_trajectory  nek_snapshot_trajectory
       !!    fourier_trajectory   nek_fourier_trajectory
-      !!    analytical_trajectory nek_analytical_trajectory
       !!
       !! A storage strategy outside core (e.g. the 2Dh orbit files) extends
       !! nek_trajectory in a module of its own: a submodule cannot declare a
@@ -144,43 +151,40 @@
          end type nek_time_grid
 
       !--------------------------------------------------------------------
-      !-----     FIELD SET                                            -----
+      !-----     STATE BUFFER                                         -----
       !--------------------------------------------------------------------
 
-         type, public :: nek_field_set
-      !! The Nek arrays that make up one base-flow state, stored back to back
-      !! in a flat array:
+         type, public :: nek_state_buffer
+      !! A set of base-flow states j = lbound .. ubound:
       !!
-      !!    vx, vy [, vz]           on the velocity mesh (nelv elements)
-      !!    t(:,:,:,:,i), i in scalars   on the mesh of field i+1 (nelfld)
+      !!    vxyz(:, 1:ndim, j)     vx, vy [, vz]
+      !!    t(:, 1:nscal, j)       temperature and further scalars
       !!
-      !! 2D: (vx, vy). 3D: (vx, vy, vz). With temperature: scalars = [1].
-      !! 2Dh: (vx, vy) + scalars = [1], the third velocity component.
-      !! Pressure is not stored: the linearised operator does not read it.
-            integer :: nvel = 0
-      !! Velocity components, ldim.
-            integer, allocatable :: scalars(:)
-      !! Indices of the scalar fields in t(:,:,:,:,i).
-            integer :: ncomp = 0
-      !! nvel + size(scalars).
-            integer, allocatable :: lens(:)
-      !! Local length of component c.
-            integer, allocatable :: offs(:)
-      !! Offset of component c in a state.
-            integer :: nloc = 0
-      !! Local length of one state, sum(lens).
-            integer :: nmax = 0
-      !! Largest nloc over all ranks: sizes the budget, so every rank holds the
-      !! same number of states.
+      !! The size is that of the mesh of this rank, not lelv / lelt. Without
+      !! scalars t has size zero.
+            integer :: ndim = 0
+      !! Velocity components: 2 or 3.
+            integer :: nscal = 0
+      !! Scalars, the first nscal of t(:,:,:,:,i). 1: temperature.
+            integer :: nv = 0
+      !! Points of the velocity mesh, lx1*ly1*lz1*nelv.
+            integer :: nt = 0
+      !! Points of the temperature mesh, lx1*ly1*lz1*nelt.
+            real(dp), allocatable :: vxyz(:, :, :)
+            real(dp), allocatable :: t(:, :, :)
          contains
-            procedure, pass(self), public :: init => fs_init
-            procedure, pass(self), public :: is_set => fs_is_set
-            procedure, pass(self), public :: gather => fs_gather
-            procedure, pass(self), public :: scatter => fs_scatter
-            procedure, pass(self), public :: energy => fs_energy
-            procedure, pass(self), public :: state_bytes => fs_state_bytes
-            procedure, pass(self), public :: describe => fs_describe
-         end type nek_field_set
+            procedure, pass(self), public :: alloc => buf_alloc
+            procedure, pass(self), public :: resize => buf_resize
+            procedure, pass(self), public :: free => buf_free
+            procedure, pass(self), public :: is_alloc => buf_is_alloc
+            procedure, pass(self), public :: last => buf_last
+            procedure, pass(self), public :: put => buf_put
+            procedure, pass(self), public :: get => buf_get
+            procedure, pass(self), public :: zero => buf_zero
+            procedure, pass(self), public :: axpy => buf_axpy
+            procedure, pass(self), public :: energy => buf_energy
+            procedure, pass(self), public :: outpost => buf_outpost
+         end type nek_state_buffer
 
       !--------------------------------------------------------------------
       !-----     ABSTRACT TRAJECTORY                                  -----
@@ -191,7 +195,13 @@
       !! reach them. Treat them as read-only outside an extension.
             character(len=32) :: label = 'trajectory'
             type(nek_time_grid) :: grid
-            type(nek_field_set) :: fields
+            integer :: nscal = 0
+      !! Scalars recorded with the velocity (0: none, 1: temperature).
+            integer :: nloc = 0
+      !! Length of one state on this rank.
+            integer :: nmax = 0
+      !! Largest nloc over all ranks: sizes the budget, so every rank holds the
+      !! same number of states.
             real(dp) :: period = 0.0_dp
       !! Horizon of the recording (the period of the orbit).
             real(dp) :: mem_budget_mb = bf_mem_budget_mb_default
@@ -200,11 +210,7 @@
       !! States recorded so far: N+1 once finished.
             class(abstract_vector_rdp), allocatable :: x_tag
       !! The state the recording started from (Newton iterate).
-            real(dp), allocatable :: work(:)
-      !! One state, gather/scatter scratch.
             logical :: recording = .false.
-            logical :: pending = .false.
-      !! before_step called, after_step not yet.
             logical :: is_ready = .false.
             logical :: replaying = .false.
             logical :: reversed = .false.
@@ -214,10 +220,11 @@
       ! configuration
             procedure, pass(self), public :: init_base => traj_init_base
             procedure, pass(self), public :: budget_states => traj_budget_states
+            procedure, pass(self), public :: state_bytes => traj_state_bytes
+            procedure, pass(self), public :: describe => traj_describe
       ! recording
             procedure, pass(self), public :: begin => traj_begin
-            procedure, pass(self), public :: record_fields => traj_record_fields
-            procedure, pass(self), public :: record_dt => traj_record_dt
+            procedure, pass(self), public :: record => traj_record
             procedure, pass(self), public :: finish => traj_finish
             procedure, pass(self), public :: record_period => traj_record_period
       ! replay
@@ -240,7 +247,7 @@
             procedure(traj_rec_init),   pass(self), deferred, public :: rec_init
             procedure(traj_rec_sample), pass(self), deferred, public :: rec_sample
             procedure(traj_rec_close),  pass(self), deferred, public :: rec_close
-            procedure(traj_state_at),   pass(self), deferred, public :: state_at
+            procedure(traj_get_state),  pass(self), deferred, public :: get_state
             procedure(traj_release),    pass(self), deferred, public :: release
             procedure(traj_outpost),    pass(self), deferred, public :: outpost
          end type nek_trajectory
@@ -254,13 +261,13 @@
                integer, intent(in) :: nsteps_est
             end subroutine traj_rec_init
 
-            subroutine traj_rec_sample(self, k, tk, state)
-      !! Store state k = u(t_{k-1}) at time tk = t_{k-1}, k = 1 .. N+1.
+            subroutine traj_rec_sample(self, k, vx_, vy_, vz_, t_)
+      !! Store state k = u(t_{k-1}), k = 1 .. N+1. The time grid already holds
+      !! t_{k-1}.
                import :: nek_trajectory, dp
                class(nek_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(in) :: state
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             end subroutine traj_rec_sample
 
             subroutine traj_rec_close(self)
@@ -269,14 +276,14 @@
                class(nek_trajectory), intent(inout) :: self
             end subroutine traj_rec_close
 
-            subroutine traj_state_at(self, k, tk, state)
-      !! Return state k = u(t_{k-1}), tk = t_{k-1}, k = 1 .. N+1.
+            subroutine traj_get_state(self, k, vx_, vy_, vz_, t_)
+      !! Put state k = u(t_{k-1}), k = 1 .. N+1, into the fields given. What is
+      !! not stored is left as it is: vz_ in 2D, t_ without scalars.
                import :: nek_trajectory, dp
                class(nek_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine traj_state_at
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine traj_get_state
 
             subroutine traj_release(self)
       !! Free the storage (and any files) of the current recording.
@@ -317,14 +324,15 @@
             logical :: spill_logged = .false.
             character(len=128) :: stem = 'bf'
             character(len=256) :: scratch_dir = '.'
-            real(dp), allocatable :: buf(:, :)
+            type(nek_state_buffer) :: buf
+      !! The resident chunk: state k in slot slot_of(k).
          contains
       ! Mandatory TBP
             procedure, pass(self), public :: init => snap_init
             procedure, pass(self), public :: rec_init => snap_rec_init
             procedure, pass(self), public :: rec_sample => snap_rec_sample
             procedure, pass(self), public :: rec_close => snap_rec_close
-            procedure, pass(self), public :: state_at => snap_state_at
+            procedure, pass(self), public :: get_state => snap_get_state
             procedure, pass(self), public :: release => snap_release
             procedure, pass(self), public :: outpost => snap_outpost
       ! Additional helpers
@@ -352,18 +360,23 @@
       !! Steps per period of harmonic nk at the largest dt.
             real(dp) :: omega = 0.0_dp
             logical :: verbose = .false.
-            real(dp), allocatable :: a(:, :), b(:, :)
-      !! (nloc, 0:kmax), then (nloc, 0:nk).
-            real(dp), allocatable :: drift(:), slope(:)
+            type(nek_state_buffer) :: a, b
+      !! Cosine and sine coefficients: states 0:kmax, then 0:nk.
+            logical :: has_jump = .false.
+            type(nek_state_buffer) :: jump
+      !! State 1: u(T) - u(0), state 2: u'(T) - u'(0). Recorded series only.
             real(dp), allocatable :: energy(:)
+            type(nek_state_buffer) :: scr
+      !! One state, scratch of reconstruct.
+            logical :: in_series = .false.
+      !! Between begin_series and close_series.
       ! sampling
-            real(dp), allocatable :: win(:, :)
-      !! (nloc, 0:nwin-1): sample i in slot mod(i, nwin).
+            type(nek_state_buffer) :: win
+      !! States 0:nwin-1: sample i in slot mod(i, nwin).
             real(dp), allocatable :: wc(:, :), ws(:, :)
       !! (0:kmax, 0:nwin-1): quadrature weights collected per sample.
-            real(dp), allocatable :: ustart(:, :)
-      !! (nloc, 0:nstart-1): first samples.
-            real(dp), allocatable :: scr(:)
+            type(nek_state_buffer) :: ustart
+      !! States 0:nstart-1: first samples.
             real(dp), allocatable :: ra(:), rb(:), qa(:), qb(:)
             real(dp), allocatable :: probe(:)
       !! s(t_i) = <u_i - u_0, u_i - u_0>, i = 0 .. N.
@@ -375,43 +388,17 @@
             procedure, pass(self), public :: rec_init => fourier_rec_init
             procedure, pass(self), public :: rec_sample => fourier_rec_sample
             procedure, pass(self), public :: rec_close => fourier_rec_close
-            procedure, pass(self), public :: state_at => fourier_state_at
+            procedure, pass(self), public :: get_state => fourier_get_state
             procedure, pass(self), public :: release => fourier_release
             procedure, pass(self), public :: outpost => fourier_outpost
       ! Additional helpers
             procedure, pass(self), public :: reconstruct => fourier_reconstruct
+      ! Coefficients given instead of recorded
+            procedure, pass(self), public :: begin_series => fourier_begin_series
+            procedure, pass(self), public :: set_cos => fourier_set_cos
+            procedure, pass(self), public :: set_sin => fourier_set_sin
+            procedure, pass(self), public :: close_series => fourier_close_series
          end type nek_fourier_trajectory
-
-      !--------------------------------------------------------------------
-      !-----     ANALYTICAL BASE FLOW                                 -----
-      !--------------------------------------------------------------------
-
-         type, extends(nek_trajectory), public :: nek_analytical_trajectory
-      !! Base flow given by a routine instead of a recording: nothing is
-      !! integrated or stored. Constant time step, set by init.
-            procedure(nek_baseflow_at), pointer, nopass :: baseflow => null()
-      !! Puts the base flow at a given time into vx, vy [, vz] [, t].
-         contains
-      ! Mandatory TBP
-            procedure, pass(self), public :: init => analytical_init
-            procedure, pass(self), public :: rec_init => analytical_rec_init
-            procedure, pass(self), public :: rec_sample => analytical_rec_sample
-            procedure, pass(self), public :: rec_close => analytical_rec_close
-            procedure, pass(self), public :: state_at => analytical_state_at
-            procedure, pass(self), public :: release => analytical_release
-            procedure, pass(self), public :: outpost => analytical_outpost
-         end type nek_analytical_trajectory
-
-         abstract interface
-            subroutine nek_baseflow_at(tbf)
-      !! Set vx, vy [, vz] [, t(:,:,:,:,1)] to the base flow at time tbf, on
-      !! the whole mesh, boundaries included. Must be periodic in tbf and solve
-      !! the equations of the case: neither is checked.
-               import :: dp
-               real(dp), intent(in) :: tbf
-            end subroutine nek_baseflow_at
-         end interface
-         public :: nek_baseflow_at
 
          public :: interval_weights, series_coefficients
 
@@ -465,43 +452,71 @@
                character(len=*), intent(in) :: fname
             end subroutine grid_write_file
 
-            module subroutine fs_init(self, scalars)
-               class(nek_field_set), intent(inout) :: self
-               integer, dimension(:), optional, intent(in) :: scalars
-            end subroutine fs_init
+            module subroutine buf_alloc(self, nscal, lb, ub)
+               class(nek_state_buffer), intent(inout) :: self
+               integer, intent(in) :: nscal
+               integer, intent(in) :: lb, ub
+            end subroutine buf_alloc
 
-            logical module function fs_is_set(self) result(yes)
-               class(nek_field_set), intent(in) :: self
-            end function fs_is_set
+            module subroutine buf_resize(self, ub, nkeep)
+               class(nek_state_buffer), intent(inout) :: self
+               integer, intent(in) :: ub
+               integer, intent(in) :: nkeep
+            end subroutine buf_resize
 
-            module subroutine fs_gather(self, state)
-               class(nek_field_set), intent(in) :: self
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine fs_gather
+            module subroutine buf_free(self)
+               class(nek_state_buffer), intent(inout) :: self
+            end subroutine buf_free
 
-            module subroutine fs_scatter(self, state)
-               class(nek_field_set), intent(in) :: self
-               real(dp), dimension(:), intent(in) :: state
-            end subroutine fs_scatter
+            logical module function buf_is_alloc(self) result(yes)
+               class(nek_state_buffer), intent(in) :: self
+            end function buf_is_alloc
 
-            real(dp) module function fs_energy(self, state) result(e)
-               class(nek_field_set), intent(in) :: self
-               real(dp), dimension(:), intent(in) :: state
-            end function fs_energy
+            integer module function buf_last(self) result(ub)
+               class(nek_state_buffer), intent(in) :: self
+            end function buf_last
 
-            real(dp) module function fs_state_bytes(self) result(b)
-               class(nek_field_set), intent(in) :: self
-            end function fs_state_bytes
+            module subroutine buf_put(self, j, vx_, vy_, vz_, t_)
+               class(nek_state_buffer), intent(inout) :: self
+               integer, intent(in) :: j
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine buf_put
 
-            module function fs_describe(self) result(str)
-               class(nek_field_set), intent(in) :: self
-               character(len=128) :: str
-            end function fs_describe
+            module subroutine buf_get(self, j, vx_, vy_, vz_, t_)
+               class(nek_state_buffer), intent(in) :: self
+               integer, intent(in) :: j
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine buf_get
 
-            module subroutine traj_init_base(self, label, scalars, mem_budget_mb)
+            module subroutine buf_zero(self)
+               class(nek_state_buffer), intent(inout) :: self
+            end subroutine buf_zero
+
+            module subroutine buf_axpy(self, j, alpha, other, i)
+               class(nek_state_buffer), intent(inout) :: self
+               integer, intent(in) :: j
+               real(dp), intent(in) :: alpha
+               type(nek_state_buffer), intent(in) :: other
+               integer, intent(in) :: i
+            end subroutine buf_axpy
+
+            real(dp) module function buf_energy(self, j, other, i) result(e)
+               class(nek_state_buffer), intent(in) :: self
+               integer, intent(in) :: j
+               type(nek_state_buffer), optional, intent(in) :: other
+               integer, optional, intent(in) :: i
+            end function buf_energy
+
+            module subroutine buf_outpost(self, j, prefix)
+               class(nek_state_buffer), intent(in) :: self
+               integer, intent(in) :: j
+               character(len=3), intent(in) :: prefix
+            end subroutine buf_outpost
+
+            module subroutine traj_init_base(self, label, nscal, mem_budget_mb)
                class(nek_trajectory), intent(inout) :: self
                character(len=*), intent(in) :: label
-               integer, dimension(:), optional, intent(in) :: scalars
+               integer, optional, intent(in) :: nscal
                real(dp), optional, intent(in) :: mem_budget_mb
             end subroutine traj_init_base
 
@@ -509,24 +524,32 @@
                class(nek_trajectory), intent(in) :: self
             end function traj_budget_states
 
-            module subroutine traj_begin(self, period, nsteps_estimate)
+            real(dp) module function traj_state_bytes(self) result(b)
+               class(nek_trajectory), intent(in) :: self
+            end function traj_state_bytes
+
+            module function traj_describe(self) result(str)
+               class(nek_trajectory), intent(in) :: self
+               character(len=128) :: str
+            end function traj_describe
+
+            module subroutine traj_begin(self, period, vx_, vy_, vz_, t_, nsteps_estimate)
                class(nek_trajectory), intent(inout) :: self
                real(dp), intent(in) :: period
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
                integer, optional, intent(in) :: nsteps_estimate
             end subroutine traj_begin
 
-            module subroutine traj_record_fields(self)
+            module subroutine traj_record(self, dtk, vx_, vy_, vz_, t_, count_stats)
                class(nek_trajectory), intent(inout) :: self
-            end subroutine traj_record_fields
-
-            module subroutine traj_record_dt(self, count_stats)
-               class(nek_trajectory), intent(inout) :: self
+               real(dp), intent(in) :: dtk
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
                logical, optional, intent(in) :: count_stats
-            end subroutine traj_record_dt
+            end subroutine traj_record
 
             module subroutine traj_finish(self, x0, strict)
                class(nek_trajectory), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: x0
+               class(abstract_vector_rdp), optional, intent(in) :: x0
                logical, optional, intent(in) :: strict
             end subroutine traj_finish
 
@@ -535,9 +558,10 @@
                logical, optional, intent(in) :: reverse
             end subroutine traj_replay_start
 
-            module subroutine traj_set_state(self, n)
+            module subroutine traj_set_state(self, n, vx_, vy_, vz_, t_)
                class(nek_trajectory), intent(inout) :: self
                integer, intent(in) :: n
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
             end subroutine traj_set_state
 
             module subroutine traj_replay_end(self)
@@ -608,58 +632,13 @@
             end function traj_fluctuation
          end interface
 
-      ! --> analytical_trajectory.f90
-         interface
-            module subroutine analytical_init(self, baseflow, period, nsteps, dt_bf, cfl_limit, scalars)
-               class(nek_analytical_trajectory), intent(inout) :: self
-               procedure(nek_baseflow_at) :: baseflow
-               real(dp), intent(in) :: period
-               integer, optional, intent(in) :: nsteps
-               real(dp), optional, intent(in) :: dt_bf
-               real(dp), optional, intent(in) :: cfl_limit
-               integer, dimension(:), optional, intent(in) :: scalars
-            end subroutine analytical_init
-
-            module subroutine analytical_rec_init(self, nsteps_est)
-               class(nek_analytical_trajectory), intent(inout) :: self
-               integer, intent(in) :: nsteps_est
-            end subroutine analytical_rec_init
-
-            module subroutine analytical_rec_sample(self, k, tk, state)
-               class(nek_analytical_trajectory), intent(inout) :: self
-               integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(in) :: state
-            end subroutine analytical_rec_sample
-
-            module subroutine analytical_rec_close(self)
-               class(nek_analytical_trajectory), intent(inout) :: self
-            end subroutine analytical_rec_close
-
-            module subroutine analytical_state_at(self, k, tk, state)
-               class(nek_analytical_trajectory), intent(inout) :: self
-               integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine analytical_state_at
-
-            module subroutine analytical_release(self)
-               class(nek_analytical_trajectory), intent(inout) :: self
-            end subroutine analytical_release
-
-            module subroutine analytical_outpost(self, prefix)
-               class(nek_analytical_trajectory), intent(inout) :: self
-               character(len=*), intent(in) :: prefix
-            end subroutine analytical_outpost
-         end interface
-
       ! --> snapshot_trajectory.f90
          interface
-            module subroutine snap_init(self, scalars, mem_budget_mb, disk_max_gb, ignore_disk_limit,
+            module subroutine snap_init(self, nscal, mem_budget_mb, disk_max_gb, ignore_disk_limit,
      &                        scratch_dir, stem)
                class(nek_snapshot_trajectory), intent(inout) :: self
-               integer, dimension(:), optional, intent(in) :: scalars
-      !! Scalar fields recorded with the velocity, e.g. [1] for temperature.
+               integer, optional, intent(in) :: nscal
+      !! Scalars recorded with the velocity: 0 (default) or 1 (temperature).
                real(dp), optional, intent(in) :: mem_budget_mb
       !! Memory budget per rank [MB], default bf_mem_budget_mb_default.
                real(dp), optional, intent(in) :: disk_max_gb
@@ -698,23 +677,21 @@
                integer, intent(in) :: nsteps_est
             end subroutine snap_rec_init
 
-            module subroutine snap_rec_sample(self, k, tk, state)
+            module subroutine snap_rec_sample(self, k, vx_, vy_, vz_, t_)
                class(nek_snapshot_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(in) :: state
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             end subroutine snap_rec_sample
 
             module subroutine snap_rec_close(self)
                class(nek_snapshot_trajectory), intent(inout) :: self
             end subroutine snap_rec_close
 
-            module subroutine snap_state_at(self, k, tk, state)
+            module subroutine snap_get_state(self, k, vx_, vy_, vz_, t_)
                class(nek_snapshot_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine snap_state_at
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine snap_get_state
 
             module subroutine snap_release(self)
                class(nek_snapshot_trajectory), intent(inout) :: self
@@ -728,14 +705,14 @@
 
       ! --> fourier_trajectory.f90
          interface
-            module subroutine fourier_init(self, kmax, tol, scalars, mem_budget_mb, verbose)
+            module subroutine fourier_init(self, kmax, tol, nscal, mem_budget_mb, verbose)
                class(nek_fourier_trajectory), intent(inout) :: self
                integer, optional, intent(in) :: kmax
       !! Harmonics accumulated, default bf_fourier_kmax_default.
                real(dp), optional, intent(in) :: tol
       !! Relative truncation error (energy), default bf_fourier_tol_default.
-               integer, dimension(:), optional, intent(in) :: scalars
-      !! Scalar fields recorded with the velocity, e.g. [1] for temperature.
+               integer, optional, intent(in) :: nscal
+      !! Scalars recorded with the velocity: 0 (default) or 1 (temperature).
                real(dp), optional, intent(in) :: mem_budget_mb
                logical, optional, intent(in) :: verbose
       !! Log the energy of every harmonic.
@@ -746,29 +723,51 @@
                integer, intent(in) :: nsteps_est
             end subroutine fourier_rec_init
 
-            module subroutine fourier_rec_sample(self, k, tk, state)
+            module subroutine fourier_rec_sample(self, k, vx_, vy_, vz_, t_)
                class(nek_fourier_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(in) :: state
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
             end subroutine fourier_rec_sample
 
             module subroutine fourier_rec_close(self)
                class(nek_fourier_trajectory), intent(inout) :: self
             end subroutine fourier_rec_close
 
-            module subroutine fourier_state_at(self, k, tk, state)
+            module subroutine fourier_get_state(self, k, vx_, vy_, vz_, t_)
                class(nek_fourier_trajectory), intent(inout) :: self
                integer, intent(in) :: k
-               real(dp), intent(in) :: tk
-               real(dp), dimension(:), intent(out) :: state
-            end subroutine fourier_state_at
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine fourier_get_state
 
-            module subroutine fourier_reconstruct(self, tr, state)
-               class(nek_fourier_trajectory), intent(in) :: self
+            module subroutine fourier_reconstruct(self, tr, vx_, vy_, vz_, t_)
+               class(nek_fourier_trajectory), intent(inout) :: self
                real(dp), intent(in) :: tr
-               real(dp), dimension(:), intent(out) :: state
+               real(dp), intent(inout) :: vx_(*), vy_(*), vz_(*), t_(*)
             end subroutine fourier_reconstruct
+
+            module subroutine fourier_begin_series(self, period)
+               class(nek_fourier_trajectory), intent(inout) :: self
+               real(dp), intent(in) :: period
+            end subroutine fourier_begin_series
+
+            module subroutine fourier_set_cos(self, k, vx_, vy_, vz_, t_)
+               class(nek_fourier_trajectory), intent(inout) :: self
+               integer, intent(in) :: k
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine fourier_set_cos
+
+            module subroutine fourier_set_sin(self, k, vx_, vy_, vz_, t_)
+               class(nek_fourier_trajectory), intent(inout) :: self
+               integer, intent(in) :: k
+               real(dp), intent(in) :: vx_(*), vy_(*), vz_(*), t_(*)
+            end subroutine fourier_set_sin
+
+            module subroutine fourier_close_series(self, nsteps, dt_bf, cfl_limit)
+               class(nek_fourier_trajectory), intent(inout) :: self
+               integer, optional, intent(in) :: nsteps
+               real(dp), optional, intent(in) :: dt_bf
+               real(dp), optional, intent(in) :: cfl_limit
+            end subroutine fourier_close_series
 
             module subroutine fourier_release(self)
                class(nek_fourier_trajectory), intent(inout) :: self

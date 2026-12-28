@@ -31,9 +31,6 @@ $(OBJDIR)/snapshots_trajectory.o				:$(NEKLAB_SOURCE_ROOT)/src/trajectory/snapsh
 $(OBJDIR)/fourier_trajectory.o				:$(NEKLAB_SOURCE_ROOT)/src/trajectory/fourier_trajectory.f90 \
 														 $(OBJDIR)/neklab_trajectory.o \
 														 $(OBJDIR)/neklab_nek_setup.o														;$(FC) -c $(FL2) $< -o $@
-$(OBJDIR)/analytical_trajectory.o	:$(NEKLAB_SOURCE_ROOT)/src/trajectory/analytical_trajectory.f90 \
-														 $(OBJDIR)/neklab_trajectory.o \
-														 $(OBJDIR)/neklab_nek_setup.o														;$(FC) -c $(FL2) $< -o $@
 
 # --- linops/
 $(OBJDIR)/neklab_linops.o						:$(NEKLAB_SOURCE_ROOT)/src/linops/neklab_linops.f90 \
