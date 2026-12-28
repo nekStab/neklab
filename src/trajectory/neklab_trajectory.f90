@@ -26,19 +26,26 @@
       !! RECORDING
       !!--------------------------------------------------------------------
       !!
+      !! The module stores what it is given. It never integrates the base flow:
+      !! only the case knows what a step is (forcing, flow rate control, other
+      !! stepper). The time loop belongs to the caller:
+      !!
       !!    call traj%begin(period, vx, vy, vz, t)       ! the state u(0)
       !!    do                                           ! N steps
-      !!       call nek_advance()
+      !!       ...                                       ! one step of the base flow
       !!       call traj%record(dt, vx, vy, vz, t)       ! state after the step, its dt
       !!    end do
       !!    call traj%finish(x0)                         ! checks sum(dt) = T
       !!
+      !! nek_upo_system does this in its response.
+      !!
       !! Record AFTER the step: Nek sets dt inside nek_advance, before the step
       !! it still has the previous value. States are numbered k = 1 .. N+1,
-      !! state k = u(t_{k-1}).
+      !! state k = u(t_{k-1}). State k is also the state that enters step k: if
+      !! the fields are changed between two steps, do it before record.
       !!
-      !! A base flow known at any time is recorded in the same way, with the
-      !! routine that computes it instead of nek_advance.
+      !! begin / finish cannot tell whether the orbit is right. closure() says
+      !! whether it is periodic, fluctuation() whether it depends on time.
       !!
       !!--------------------------------------------------------------------
       !! REPLAY (linearised runs)
@@ -226,7 +233,6 @@
             procedure, pass(self), public :: begin => traj_begin
             procedure, pass(self), public :: record => traj_record
             procedure, pass(self), public :: finish => traj_finish
-            procedure, pass(self), public :: record_period => traj_record_period
       ! replay
             procedure, pass(self), public :: replay_start => traj_replay_start
             procedure, pass(self), public :: set_state => traj_set_state
@@ -241,6 +247,7 @@
             procedure, pass(self), public :: clear => traj_clear
             procedure, pass(self), public :: summary => traj_summary
             procedure, pass(self), public :: fluctuation => traj_fluctuation
+            procedure, pass(self), public :: closure => traj_closure
       ! hook, no-op by default: an extension may prefetch storage
             procedure, pass(self), public :: replay_hook => traj_replay_hook
       ! storage, provided by the extensions
@@ -617,19 +624,14 @@
                class(nek_trajectory), intent(in) :: self
             end subroutine traj_summary
 
-            module subroutine traj_record_period(self, x0, period, variable_dt, n_land, land_factor)
-               class(nek_trajectory), intent(inout) :: self
-               class(abstract_vector_rdp), intent(in) :: x0
-               real(dp), intent(in) :: period
-               logical, intent(in) :: variable_dt
-               integer, optional, intent(in) :: n_land
-               real(dp), optional, intent(in) :: land_factor
-            end subroutine traj_record_period
-
             real(dp) module function traj_fluctuation(self, nsamples) result(fluct)
                class(nek_trajectory), intent(inout) :: self
                integer, optional, intent(in) :: nsamples
             end function traj_fluctuation
+
+            real(dp) module function traj_closure(self) result(clo)
+               class(nek_trajectory), intent(inout) :: self
+            end function traj_closure
          end interface
 
       ! --> snapshot_trajectory.f90

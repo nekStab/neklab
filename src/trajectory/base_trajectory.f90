@@ -655,61 +655,8 @@
          end subroutine traj_summary
 
       !====================================================================
-      !     TRAJECTORY: RECORD ONE PERIOD
+      !     TRAJECTORY: CHECKS OF THE ORBIT
       !====================================================================
-
-         module subroutine traj_record_period(self, x0, period, variable_dt, n_land, land_factor)
-      !! Integrate the nonlinear equations over one period and record it.
-      !!
-      !! Call it after setup_nonlinear_solver(endtime=period, ...), with the
-      !! state x0 in vx, vy, vz, pr, t. On return they hold the state at T.
-      !! Time starts at 0: a forcing or boundary condition that depends on time
-      !! has its phase origin at x0.
-      !!
-      !! variable_dt = .false.  nsteps steps of the dt of the setup, which must
-      !!                        divide the period.
-      !! variable_dt = .true.   dt follows the CFL; the last n_land steps are
-      !!                        equal and land on T. Until then param(12) is not
-      !!                        touched: a negative value fixes dt (iffxdt).
-            class(nek_trajectory), intent(inout) :: self
-            class(abstract_vector_rdp), intent(in) :: x0
-            real(dp), intent(in) :: period
-            logical, intent(in) :: variable_dt
-            integer, optional, intent(in) :: n_land
-            real(dp), optional, intent(in) :: land_factor
-      ! internal
-            character(len=*), parameter :: this_procedure = 'traj_record_period'
-            integer :: nland, iland
-            real(dp) :: fland, dtland
-            logical :: landing
-
-            time = 0.0_dp
-            if (.not. variable_dt) then
-               call self%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
-               do istep = 1, nsteps
-                  call nek_advance()
-                  call self%record(dt, vx, vy, vz, t)
-               end do
-            else
-               nland = optval(n_land, bf_n_land_default)
-               fland = optval(land_factor, bf_land_factor_default)
-               if (nland < 1 .or. fland <= 0.0_dp) then
-                  call nek_stop_error('n_land >= 1 and land_factor > 0 required.', this_module, this_procedure)
-               end if
-               call self%begin(period, vx, vy, vz, t, nsteps_estimate=ceiling(period/dt) + nland)
-               istep = 0; iland = 0
-               landing = .false.
-               do while (iland < nland)
-                  istep = istep + 1
-                  if (.not. landing) call self%check_landing(dtland, landing, time, period, nland, fland)
-                  if (landing) param(12) = -dtland
-                  call nek_advance()
-                  call self%record(dt, vx, vy, vz, t, count_stats=.not. landing)
-                  if (landing) iland = iland + 1
-               end do
-            end if
-            call self%finish(x0)
-         end subroutine traj_record_period
 
          real(dp) module function traj_fluctuation(self, nsamples) result(fluct)
       !! How much the base flow changes over the period: max |u(t) - u(0)| /
@@ -750,5 +697,25 @@
             end do
             call u%free()
          end function traj_fluctuation
+
+         real(dp) module function traj_closure(self) result(clo)
+      !! |u(T) - u(0)| / |u(0)|, velocity and scalars, mass-weighted. 0 for a
+      !! periodic orbit. Leaves the Nek fields alone.
+            class(nek_trajectory), intent(inout) :: self
+      ! internal
+            character(len=*), parameter :: this_procedure = 'traj_closure'
+            type(nek_state_buffer) :: u
+      !! State 0: u(0), state 1: u(T).
+            real(dp), allocatable :: wx(:), wy(:), wz(:), wt(:, :)
+            if (.not. self%is_ready) call nek_stop_error('No trajectory.', this_module, this_procedure)
+            allocate (wx(lv), wy(lv), wz(lv), wt(lt, ldimt))
+            call u%alloc(self%nscal, 0, 1)
+            call self%get_state(1, wx, wy, wz, wt)
+            call u%put(0, wx, wy, wz, wt)
+            call self%get_state(self%nstates, wx, wy, wz, wt)
+            call u%put(1, wx, wy, wz, wt)
+            clo = sqrt(u%energy(1, u, 0)/max(u%energy(0), tiny(1.0_dp)))
+            call u%free()
+         end function traj_closure
 
       end submodule base_trajectory

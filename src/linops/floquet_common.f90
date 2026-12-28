@@ -1,14 +1,11 @@
       submodule(neklab_linops) floquet_common
       !! Code of the two Floquet operators (floquet_operator[_temp].f90):
       !!
-      !!    floquet_settings   tolerances and CFL target
-      !!    floquet_record     init: one nonlinear period, recorded
+      !!    floquet_settings   tolerances
       !!    floquet_ready      checks of the orbit, solver set up for the linear runs
       !!    floquet_map        matvec / rmatvec: one linear period along the orbit
          implicit none
 
-         real(dp), parameter :: vel_tiny = 1.0e-6_dp
-      !! No base velocity below this maximum: no CFL to take dt from (as setup_nek).
          real(dp), parameter :: closure_warn = 1.0e-4_dp
       !! Warn if |X(T) - X(0)| / |X(0)| is larger.
          real(dp), parameter :: fluct_min = 1.0e-6_dp
@@ -33,95 +30,6 @@
          end associate
          end procedure floquet_settings
 
-         module procedure floquet_record
-         ! internal
-         type(nek_dvector), allocatable :: xT
-         integer :: nscal
-         character(len=128) :: msg
-         real(dp) :: vmax
-         integer :: n, nst
-         logical :: variable
-         real, external :: glamax
-         if (period <= 0.0_dp) call nek_stop_error('The period must be positive.', this_module, caller)
-         associate (m => this_module)
-            call log_setting('baseflow norm', bf%norm(), SRC_USR, m, caller)
-            call log_setting('period', period, SRC_USR, m, caller, vfmt='F20.8')
-            call set_option('variable dt', opts%variable_dt, .true., SRC_DEFAULT, m, caller, variable_dt)
-            call set_option('recompute_dt', opts%recompute_dt, .true., SRC_DEFAULT, m, caller, recompute_dt)
-         ! storage (the mode goes back to BF_SNAPSHOT when omitted)
-            call set_option('baseflow mode', opts%baseflow_mode, BF_SNAPSHOT, SRC_DEFAULT, m, caller, baseflow_mode, keep=.false.)
-            call set_option('bf memory budget [MB]', opts%bf_mem_budget_mb, bf_mem_budget_mb_default,
-     &                      SRC_DEFAULT, m, caller, bf_mem_budget_mb)
-         end associate
-
-      ! Storage of the orbit, rebuilt at every init.
-         if (allocated(orbit)) then
-            call orbit%clear()
-            deallocate(orbit)
-         end if
-         nscal = merge(1, 0, if_temp)
-         select case (opts%baseflow_mode)
-         case (BF_SNAPSHOT)
-            call set_option('bf disk limit [GB]', opts%bf_disk_max_gb, bf_disk_max_gb_default, SRC_DEFAULT, this_module, caller, bf_disk_max_gb)
-            call set_option('ignore disk limit', opts%bf_ignore_disk_limit, .false., SRC_DEFAULT, this_module, caller, bf_ignore_disk_limit)
-            allocate(nek_snapshot_trajectory :: orbit)
-         case (BF_FOURIER)
-            call set_option('fourier_kmax', opts%fourier_kmax, bf_fourier_kmax_default, SRC_DEFAULT, this_module, caller, fourier_kmax)
-            call set_option('fourier_tol', opts%fourier_tol, bf_fourier_tol_default, SRC_DEFAULT, this_module, caller, fourier_tol)
-            allocate(nek_fourier_trajectory :: orbit)
-         case default
-            write(msg,'(A,I0,A)') 'Unknown baseflow_mode ', opts%baseflow_mode, ' (BF_SNAPSHOT or BF_FOURIER).'
-            call nek_stop_error(msg, this_module, caller)
-         end select
-         select type (orbit)
-         type is (nek_snapshot_trajectory)
-            call orbit%init(nscal=nscal, mem_budget_mb=opts%bf_mem_budget_mb, disk_max_gb=opts%bf_disk_max_gb, ignore_disk_limit=opts%bf_ignore_disk_limit)
-         type is (nek_fourier_trajectory)
-            call orbit%init(kmax=opts%fourier_kmax, tol=opts%fourier_tol, nscal=nscal, mem_budget_mb=opts%bf_mem_budget_mb)
-         end select
-
-      ! Initial condition, and what sets dt.
-         call vec2nek(vx, vy, vz, pr, t, bf)
-         n = lx1*ly1*lz1*nelv
-         vmax = max(glamax(vx, n), glamax(vy, n))
-         if (if3d) vmax = max(vmax, real(glamax(vz, n), dp))
-         variable = opts%variable_dt .and. vmax >= vel_tiny
-         if (opts%variable_dt .and. .not. variable) then
-            msg = 'No base velocity at t = 0: constant dt, from the current dt (.par).'
-            call nek_log_information(msg, this_module, caller)
-         end if
-         if (.not. variable .and. (.not. opts%recompute_dt .or. vmax < vel_tiny)) then
-         ! current dt, reduced to a divisor of the period (setup_nek stops if dt <= 0)
-            if (dt > 0.0_dp) then
-               nst = ceiling(period/dt*(1.0_dp - 1.0e-12_dp))
-               dt = period/real(nst, dp)
-            end if
-         end if
-
-      ! One period of the nonlinear equations.
-         call setup_nonlinear_solver(variable_dt       = variable,
-     &                               recompute_dt      = opts%recompute_dt,
-     &                               solve_temperature = if_temp,
-     &                               endtime           = period,
-     &                               cfl_limit         = opts%cfl_limit,
-     &                               vtol              = opts%vtol,
-     &                               ptol              = opts%ptol,
-     &                               silent            = .true.)
-         call orbit%record_period(bf, period, variable)
-
-      ! Is it periodic?
-         allocate(xT); call xT%init()
-         call nek2vec(xT, vx, vy, vz, pr, t)
-         call xT%sub(bf)
-         closure = xT%norm()/max(bf%norm(), tiny(1.0_dp))
-         call xT%free(); deallocate(xT)
-         call log_setting('|X(T)-X(0)|/|X(0)|', closure, SRC_NONE, this_module, caller)
-         if (closure > closure_warn) then
-            write(msg,'(A,ES9.2,A)') 'The orbit does not close: ', closure, '. Is bf converged, and the period that of bf?'
-            call nek_log_warning(msg, this_module, caller)
-         end if
-         end procedure floquet_record
-
          module procedure floquet_ready
          ! internal
          character(len=128) :: msg
@@ -141,6 +49,14 @@
          tau = orbit%get_period()
          call log_setting('period', tau, SRC_NONE, this_module, caller, vfmt='F20.8')
          call log_setting('steps per period', orbit%get_nsteps(), SRC_NONE, this_module, caller)
+
+      ! Is it periodic?
+         closure = orbit%closure()
+         call log_setting('|X(T)-X(0)|/|X(0)|', closure, SRC_NONE, this_module, caller)
+         if (closure > closure_warn) then
+            write(msg,'(A,ES9.2,A)') 'The orbit does not close: ', closure, '. Is it converged, and the period the right one?'
+            call nek_log_warning(msg, this_module, caller)
+         end if
 
       ! A steady base flow is a mistake: wrong bf, a forcing that ignores time, ...
          fluctuation = orbit%fluctuation()
@@ -168,11 +84,11 @@
          integer :: nst, nrst, irst
          logical :: save_rst
          if (.not. opts%is_set) then
-            msg = 'Operator used uninitialized: call init or attach.'
+            msg = 'Operator used without an orbit: call attach.'
             call nek_stop_error(msg, this_module, caller)
          end if
          if (abs(tau - orbit%get_period()) > 1.0e-12_dp*orbit%get_period()) then
-            msg = 'tau is not the period of the orbit: do not change it, call init or attach.'
+            msg = 'tau is not the period of the orbit: do not change it, call attach.'
             call nek_stop_error(msg, this_module, caller)
          end if
          select type (vec_in)
@@ -253,7 +169,7 @@
       !! Nek for the linear runs, after set_state(1). Constant dt as far as the
       !! setup is concerned: set_state forces the dt of every step, so no CFL is
       !! needed (nor available without base velocity).
-            type(nek_floquet_settings), intent(in) :: opts
+            type(nek_linop_settings), intent(in) :: opts
             real(dp), intent(in) :: endtime
             logical, intent(in) :: trans
             logical, intent(in) :: if_temp
