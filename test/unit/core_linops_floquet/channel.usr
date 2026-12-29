@@ -78,7 +78,7 @@ c     -------------------------------------------------------------------
       real(dp) :: ch_f0, ch_om
       complex(dp) :: ch_fhat
       common /channel_forcing/ ch_fhat, ch_f0, ch_om
-      real(dp) :: rey, om, period, x1, y1, u_ex
+      real(dp) :: rey, omega, period, y1, u_ex
       integer  :: i, n
       ! Orbits
       type(nek_snapshot_trajectory), allocatable :: snapshots
@@ -119,8 +119,8 @@ c     ---- what this run uses, in the log
 
       ! ---- base flow
       rey    = 1.0_dp/param(2)
-      om     = womersley**2/rey
-      period = 8.0_dp*atan(1.0_dp)/om
+      omega  = womersley**2/rey
+      period = 8.0_dp*atan(1.0_dp)/omega
       s_wo   = sqrt(im)*womersley
       n      = lx1*ly1*lz1*nelv
       do i = 1, n
@@ -132,29 +132,18 @@ c     ---- what this run uses, in the log
       end do
 
       ! ---- its body force, applied in userf
-      ch_om   = om
-      ch_f0   = 1.5_dp*q0/rey
-      ch_fhat = -0.5_dp*q0*q_osc*im*om/(tanh(s_wo)/s_wo - 1.0_dp)
+      ch_om   = omega
+      ch_f0   =  1.5_dp*q0/rey
+      ch_fhat = -0.5_dp*q0*q_osc*im*omega/(tanh(s_wo)/s_wo - 1.0_dp)
 
       ! ---- X: the base flow at t = 0
       do i = 1, n
          vx(i,1,1,1) = ub0(i) + ubc(i)
-         vy(i,1,1,1) = 0.0_dp
-         vz(i,1,1,1) = 0.0_dp
       end do
+      call rzero(vy, n)
+      call rzero(vz, n)
       call rzero(pr, lx2*ly2*lz2*nelv)
       call nek2vec(bf, vx, vy, vz, pr, t)
-
-      ! ---- d: divergence-free, zero at the walls. 
-      ! Streamfunction: (1 - y**2)**2 ( cos(x) + cos(2x)/4 )
-      do i = 1, n
-         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
-         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)    * (cos(x1) + 0.25_dp * cos(2.0_dp*x1))
-         vy(i,1,1,1) =            (1.0_dp - y1**2)**2 * (sin(x1) + 0.5_dp  * sin(2.0_dp*x1))
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      call nek2vec(d, vx, vy, vz, pr, t)
-      call d%scal(1.0_dp/d%norm())
 
       ! ---- one period of the nonlinear equations from X (force: userf):
       !      snapshots, Fourier series, Phi(X)
@@ -167,17 +156,17 @@ c     ---- what this run uses, in the log
      &                            silent       = .true.)
       allocate(snapshots, fourier)
       call snapshots%init()
-      call fourier%init(kmax=4, tol=1.0e-14_dp)
+      call fourier%init(kmax=24, tol=1.0e-14_dp)
       time = 0.0_dp
       call snapshots%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
-      call fourier%begin(period, vx, vy, vz, t, nsteps_estimate=nsteps)
+      call fourier%begin(  period, vx, vy, vz, t, nsteps_estimate=nsteps)
       err = 0.0_dp
       do istep = 1, nsteps
          call nek_advance()
          call snapshots%record(dt, vx, vy, vz, t)
-         call fourier%record(dt, vx, vy, vz, t)
+         call fourier%record(  dt, vx, vy, vz, t)
          do i = 1, n
-            u_ex = ub0(i) + ubc(i)*cos(om*time) + ubs(i)*sin(om*time)
+            u_ex = ub0(i) + ubc(i)*cos(omega*time) + ubs(i)*sin(omega*time)
             err  = max(err, abs(vx(i,1,1,1) - u_ex), abs(vy(i,1,1,1)))
          end do
       end do
@@ -206,6 +195,11 @@ c     ---- what this run uses, in the log
      &                      max_errors       = maxerr)
       call check_linop('floquet_linop.axioms', ok, maxerr, .true., lin_tol, adj_tol)
 
+      ! ---- d: noise
+      call y%rand(ifnorm=.true.)
+      call floq%matvec(y, d)
+      call d%scal(1.0_dp/d%norm())
+
       ! ---- linearisation of the period map (snapshots)
       call floq%matvec(d, Md)
       allocate(errs(ntaylor), orders(ntaylor-1))
@@ -214,7 +208,6 @@ c     ---- what this run uses, in the log
          call xp%axpby(1.0_dp, bf, 0.0_dp)
          call xp%axpby(eps, d, 1.0_dp)          ! X + eps d
 
-         ! Phi(X + eps d): same force, time steps and tolerances as Phi(X)
          call vec2nek(vx, vy, vz, pr, t, xp)
          dt = period/nst_period
          call setup_nonlinear_solver(endtime      = period,
@@ -223,7 +216,7 @@ c     ---- what this run uses, in the log
      &                               vtol         = ptol*p2v_factor,
      &                               silent       = .true.)
          time = 0.0_dp
-         do istep = 1, nsteps
+         do istep = 1, nsteps                   ! Phi(X + eps d)
             call nek_advance()
          end do
          call nek2vec(y, vx, vy, vz, pr, t)

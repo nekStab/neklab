@@ -50,7 +50,7 @@ c     -------------------------------------------------------------------
       real(dp), parameter :: q0 = 4.0_dp/3.0_dp
       complex(dp), parameter :: im = (0.0_dp, 1.0_dp)
       complex(dp) :: s_wo, w_y
-      real(dp) :: rey, om, period, x1, y1
+      real(dp) :: rey, omega, period, y1
       integer  :: i, n, nper
       ! Orbits and operators over T and 2 T
       type(nek_fourier_trajectory), allocatable :: analytical
@@ -72,8 +72,8 @@ c     ---- what this run uses, in the log
 
       ! ---- base flow
       rey    = 1.0_dp/param(2)
-      om     = womersley**2/rey
-      period = 8.0_dp*atan(1.0_dp)/om
+      omega  = womersley**2/rey
+      period = 8.0_dp*atan(1.0_dp)/omega
       s_wo   = sqrt(im)*womersley
       n      = lx1*ly1*lz1*nelv
       do i = 1, n
@@ -84,19 +84,10 @@ c     ---- what this run uses, in the log
          ubs(i) = -0.5_dp*q0*q_osc*aimag(w_y)
       end do
 
-      ! ---- d: divergence-free wave, zero at the walls, streamfunction
-      !      (1 - y**2)**2 cos(x)
-      do i = 1, n
-         x1 = xm1(i,1,1,1); y1 = ym1(i,1,1,1)
-         vx(i,1,1,1) = -4.0_dp*y1*(1.0_dp - y1**2)*cos(x1)
-         vy(i,1,1,1) = (1.0_dp - y1**2)**2*sin(x1)
-         vz(i,1,1,1) = 0.0_dp
-      end do
-      call rzero(pr, lx2*ly2*lz2*nelv)
-      call nek2vec(d, vx, vy, vz, pr, t)
-      call d%scal(1.0_dp/d%norm())
+      ! ---- d: noise
+      call d%rand(ifnorm=.true.)
 
-      ! ---- the orbit over nper periods: om is the harmonic nper of nper T
+      ! ---- the orbit over nper periods: omega is the harmonic nper of nper T
       do nper = 1, 2
          call rzero(vy, n)
          call rzero(vz, n)
